@@ -65,28 +65,32 @@ describe('parseDate360', () => {
     expect(parseDate360('2026-03-30').d).toBe(30)
   })
 
-  it('平年 2月28 映射为虚拟 30 号', () => {
-    expect(parseDate360('2026-02-28')).toEqual(d360(2026, 1, 30))
+  it('平年 2月28 就是 28 号（不再抬成 30）', () => {
+    expect(parseDate360('2026-02-28')).toEqual(d360(2026, 1, 28))
   })
 
-  it('闰年 2月29 映射为虚拟 30 号', () => {
-    expect(parseDate360('2028-02-29')).toEqual(d360(2028, 1, 30))
+  it('闰年 2月29 就是 29 号', () => {
+    expect(parseDate360('2028-02-29')).toEqual(d360(2028, 1, 29))
   })
 
-  it('2月27 不触发映射（保持 27）', () => {
+  it('虚拟 2月30 号可原样解析（新账单会写这个值）', () => {
+    expect(parseDate360('2027-02-30')).toEqual(d360(2027, 1, 30))
+  })
+
+  it('2月27 保持 27', () => {
     expect(parseDate360('2026-02-27')).toEqual(d360(2026, 1, 27))
   })
 
-  it('闰年 2月28 不映射（该年 2 月有 29 天，28 号不是月末）', () => {
+  it('闰年 2月28 保持 28', () => {
     expect(parseDate360('2028-02-28')).toEqual(d360(2028, 1, 28))
   })
 
-  it('世纪闰年 2000-02-28 不映射（2000 是闰年）', () => {
+  it('世纪闰年 2000-02-28 保持 28', () => {
     expect(parseDate360('2000-02-28')).toEqual(d360(2000, 1, 28))
   })
 
-  it('非闰世纪年 1900-02-28 映射为 30（1900 不是闰年）', () => {
-    expect(parseDate360('1900-02-28')).toEqual(d360(1900, 1, 30))
+  it('非闰世纪年 1900-02-28 保持 28', () => {
+    expect(parseDate360('1900-02-28')).toEqual(d360(1900, 1, 28))
   })
 })
 
@@ -168,9 +172,8 @@ describe('repeatDueDate', () => {
     expect(repeatDueDate('2026-06-30', 1, 12)).toBe('2027-06-30')
   })
 
-  it('1/31 起租：第二期不产生 3月2日 溢出（本函数存在的理由）', () => {
-    // 注释 calculator.ts:78-79：避免 toRealDate 溢出（2月30日→3月2日、31号回卷）
-    expect(repeatDueDate('2026-01-31', 1, 1)).toBe('2026-02-28')
+  it('1/31 起租：第二期不溢出到 3 月（写虚拟 2-30）', () => {
+    expect(repeatDueDate('2026-01-31', 1, 1)).toBe('2026-02-30')
   })
 })
 
@@ -324,15 +327,15 @@ describe('generateRentBills 具体值', () => {
     expect(bills[0].amount).toBe(2900)
   })
 
-  it('平年跨 2 月：期间边界显示为 2 月末，不出现 2月30日', () => {
+  it('平年跨 2 月：期间边界写虚拟 2月30日（不再折叠成 28）', () => {
     const bills = generateRentBills(RENT, '2026-01-01', '2026-03-31', 'monthly', 0)
     expect(bills[1].periodStart).toBe('2026-02-01')
-    expect(bills[1].periodEnd).toBe('2026-02-28')
+    expect(bills[1].periodEnd).toBe('2026-02-30')
   })
 
-  it('闰年跨 2 月：期间边界显示为 2月29', () => {
+  it('闰年跨 2 月：期间边界同样是虚拟 2月30日', () => {
     const bills = generateRentBills(RENT, '2028-01-01', '2028-03-31', 'monthly', 0)
-    expect(bills[1].periodEnd).toBe('2028-02-29')
+    expect(bills[1].periodEnd).toBe('2028-02-30')
   })
 })
 
@@ -370,11 +373,8 @@ describe('generateRentBills 不变量：期间连续、不重叠、不遗漏', (
   for (const [cs, ce, desc] of CONTRACTS) {
     for (const mode of ALL_MODES) {
       const tag = `${mode}/${cs}~${ce}`
-      const isDrift = `${cs}~${ce}` === DRIFT_CONTRACT
-      const runner = isDrift ? it.fails : it
-      runner(`${tag}（${desc}）：相邻期首尾相接，无空隙无重叠`, () => {
-        // 已知缺陷：该合同会产生"虚拟 2月28"边界，显示后再解析漂移至 2月30，
-        // 导致相邻期之间凭空多出 1-2 天。详见本文件末尾"已知缺陷"用例。
+      it(`${tag}（${desc}）：相邻期首尾相接，无空隙无重叠`, () => {
+        // 2026-09 修复后，2 月虚拟日（28/29/30）无损往返，任何起租日都应首尾相接
         for (const method of METHODS) {
           const bills = generateRentBills(RENT, cs, ce, method, 0, mode)
           for (let i = 1; i < bills.length; i++) {
@@ -440,20 +440,16 @@ describe('不变量：同一合同 × 5 付款方式 × front/rear 的总天数�
 })
 
 // ============================================================
-// 已知缺陷锚点（当前必须失败；修复后会"意外通过"，提醒移除 .fails）
+// 2 月虚拟日：现已无损（28/29/30 各自保留）
 // ============================================================
-describe('已知缺陷', () => {
-  it('虚拟 2 月 30 号这一档是无损的：显示为月末后能还原回 30', () => {
+describe('2 月虚拟日期无损往返', () => {
+  it('虚拟 2 月 30 号原样写入，能还原回 30', () => {
     const bills = generateRentBills(RENT, '2026-01-01', '2026-03-31', 'monthly', 0)
-    expect(bills[1].periodEnd).toBe('2026-02-28')
+    expect(bills[1].periodEnd).toBe('2026-02-30')
     expect(parseDate360(bills[1].periodEnd)).toEqual(d360(2026, 1, 30))
   })
 
-  it.fails('虚拟 2 月 28/29 号无法无损往返（28 与 29 都显示成 02-28，回解析一律变成 30）', () => {
-    // 起租 2026-01-29 的首期真实虚拟期间是 1/29 ~ 2/28，账单里写成 "2026-02-28"；
-    // 由于 parseDate360 把 2 月 >=28 的日期一律映射为 30，
-    // 这段期间被外部程序（profit.ts / balance.ts 的 to360）读回时会变成 2/30，
-    // 分摊天数被撑大 1-2 天 → 利润/余额按错误比例计算。
+  it('真正结束于 2 月 28 号的期，能还原回 28（不再漂成 30）', () => {
     const bills = generateRentBills(RENT, '2026-01-29', '2026-06-30', 'monthly', 0)
     expect(bills[0].periodEnd).toBe('2026-02-28')
     expect(parseDate360(bills[0].periodEnd)).toEqual(d360(2026, 1, 28))
@@ -467,23 +463,23 @@ describe('已知缺陷', () => {
 // 存活最集中的一处：toDate360 的 2 月/闰年分支（20 个变异）
 // 原有真实 Date 用例只用了 1 月与 3 月，从未喂过 2 月，该分支整段未被覆盖。
 describe('真实 Date 的 2 月映射（calculateDays30_360）', () => {
-  it('平年 2月28 视为月末（到 3/1 只差 1 天）', () => {
-    expect(calculateDays30_360(new Date(2026, 1, 28), new Date(2026, 2, 1))).toBe(1)
+  it('平年 2月28 是普通日期（到 3/1 差 3 天）', () => {
+    expect(calculateDays30_360(new Date(2026, 1, 28), new Date(2026, 2, 1))).toBe(3)
   })
 
-  it('闰年 2月28 不是月末（2028 年 2 月有 29 天，到 3/1 差 3 天）', () => {
+  it('闰年 2月28 是普通日期（到 3/1 差 3 天）', () => {
     expect(calculateDays30_360(new Date(2028, 1, 28), new Date(2028, 2, 1))).toBe(3)
   })
 
-  it('闰年 2月29 视为月末（到 3/1 差 1 天）', () => {
-    expect(calculateDays30_360(new Date(2028, 1, 29), new Date(2028, 2, 1))).toBe(1)
+  it('闰年 2月29 是普通日期（到 3/1 差 2 天）', () => {
+    expect(calculateDays30_360(new Date(2028, 1, 29), new Date(2028, 2, 1))).toBe(2)
   })
 
   it('平年 2月27 不是月末（到 3/1 差 4 天）', () => {
     expect(calculateDays30_360(new Date(2026, 1, 27), new Date(2026, 2, 1))).toBe(4)
   })
 
-  it('非 2 月的 28 号不做月末映射（1/28 到 2/1 差 3 天）', () => {
+  it('非 2 月的 28 号不做特殊映射（1/28 到 2/1 差 3 天）', () => {
     expect(calculateDays30_360(new Date(2026, 0, 28), new Date(2026, 1, 1))).toBe(3)
   })
 
@@ -491,12 +487,12 @@ describe('真实 Date 的 2 月映射（calculateDays30_360）', () => {
     expect(calculateDays30_360(new Date(2026, 0, 31), new Date(2026, 1, 1))).toBe(1)
   })
 
-  it('世纪闰年 2000-02-29 视为月末', () => {
-    expect(calculateDays30_360(new Date(2000, 1, 29), new Date(2000, 2, 1))).toBe(1)
+  it('世纪闰年 2000-02-29 是普通日期（到 3/1 差 2 天）', () => {
+    expect(calculateDays30_360(new Date(2000, 1, 29), new Date(2000, 2, 1))).toBe(2)
   })
 
-  it('非闰世纪年 1900-02-28 视为月末（1900 不是闰年）', () => {
-    expect(calculateDays30_360(new Date(1900, 1, 28), new Date(1900, 2, 1))).toBe(1)
+  it('非闰世纪年 1900-02-28 是普通日期（到 3/1 差 3 天）', () => {
+    expect(calculateDays30_360(new Date(1900, 1, 28), new Date(1900, 2, 1))).toBe(3)
   })
 })
 
@@ -512,10 +508,10 @@ describe('repeatDueDate 首期不做事后映射', () => {
   })
 })
 
-describe('显示映射：虚拟 2月29 也映射为月末（而非显示 29 号）', () => {
-  it('起租 2026-01-29 的第 2 期起点是虚拟 2/29，显示为 2/28', () => {
+describe('显示映射：虚拟 2 月 29 号原样写出（不再折叠成 28）', () => {
+  it('起租 2026-01-29 的第 2 期起点是虚拟 2/29，原样写出', () => {
     const bills = generateRentBills(RENT, '2026-01-29', '2026-06-30', 'monthly', 0)
-    expect(bills[1].periodStart).toBe('2026-02-28')
+    expect(bills[1].periodStart).toBe('2026-02-29')
   })
 })
 

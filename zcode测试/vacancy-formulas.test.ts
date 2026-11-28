@@ -144,8 +144,8 @@ describe('calcCoveredPeriodEnd：免租天数计入已覆盖', () => {
   })
 
   it('有免租 30 天 → 免租日先记上，再按付费天数比例推进覆盖', () => {
-    // free=30, paidTotal=60, 收一半 → paidCovered=30 → covered=60 → 2026-02-28（虚拟 2/30 显示为月末）
-    expect(calcCoveredPeriodEnd('2026-01-01', '2026-03-30', 3000, 6000, 30)).toBe('2026-02-28')
+    // free=30, paidTotal=60, 收一半 → paidCovered=30 → covered=60 → 虚拟 2026-02-30
+    expect(calcCoveredPeriodEnd('2026-01-01', '2026-03-30', 3000, 6000, 30)).toBe('2026-02-30')
   })
 
   it('免租天数超过期间长度 → 不越界（最多覆盖到期间结束日）', () => {

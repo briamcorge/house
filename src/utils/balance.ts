@@ -1,16 +1,10 @@
 import { Bill } from '../types'
 import { freeDaysInPeriod } from './calculator'
 
-/** 30/360 日期解析：每月30天，Feb 28→30，任何31→30（与 profit.ts 一致） */
+/** 30/360 日期解析：31→30，其余按字面（与 profit.ts 一致） */
 function to360(s: string): { y: number; m: number; d: number } {
   const [y, m0, d0] = s.split('-').map(Number)
-  const m = m0 - 1
-  let d = Math.min(d0, 30)
-  if (m === 1) {
-    const leap = (y % 4 === 0 && y % 100 !== 0) || (y % 400 === 0)
-    if (d0 >= (leap ? 29 : 28)) d = 30
-  }
-  return { y, m, d }
+  return { y, m: m0 - 1, d: Math.min(d0, 30) }
 }
 
 /** 30/360 间隔天数（含首尾，与 calculator.ts actualDays 及 profit.ts days360 一致） */

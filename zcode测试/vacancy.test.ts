@@ -212,14 +212,14 @@ describe('generateRentBills：虚拟日序号字段与金额自洽', () => {
     }
   })
 
-  it('虚拟日序号不受字符串有损影响：2 月边界的期，序号的差与字符串反推的差可能不同', () => {
+  it('虚拟日序号与字符串反推一致：2 月边界不再漂移', () => {
     // 起租 2026-01-29 的首期真实虚拟期间是 1/29~2/28（30 天）
     const bills = generateRentBills(RENT, '2026-01-29', '2026-06-30', 'monthly', 0)
     const b = bills[0]
     const trueDays = b.periodEnd360! - b.periodStart360! + 1
     const stringDays = 1 + diffDays360(parseDate360(b.periodStart), parseDate360(b.periodEnd))
     expect(trueDays).toBe(30)
-    expect(stringDays).toBe(32) // ← 这就是"2 月漂移"：字符串反推多出 2 天
-    expect(b.periodEnd).toBe('2026-02-28') // 界面上显示为月末
+    expect(stringDays).toBe(30)
+    expect(b.periodEnd).toBe('2026-02-28')
   })
 })

@@ -2,16 +2,10 @@ import { Tenant, Bill, Room } from '../types'
 import { formatRoomLabel } from '../lib/utils'
 import { freeDaysInPeriod } from './calculator'
 
-/** 30/360 日期解析：每月30天，Feb 28→30，任何31→30 */
+/** 30/360 日期解析：31→30，其余按字面（2 月可有 28/29/30） */
 function to360(s: string): { y: number; m: number; d: number } {
   const [y, m0, d0] = s.split('-').map(Number)
-  const m = m0 - 1
-  let d = Math.min(d0, 30)
-  if (m === 1) {
-    const leap = (y % 4 === 0 && y % 100 !== 0) || (y % 400 === 0)
-    if (d0 >= (leap ? 29 : 28)) d = 30
-  }
-  return { y, m, d }
+  return { y, m: m0 - 1, d: Math.min(d0, 30) }
 }
 
 /** 30/360 间隔天数（包含两端）：Feb 28→30 后算差；日期颠倒（a > b）返回 0 防御 */

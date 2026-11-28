@@ -406,6 +406,7 @@ export default function LandlordContractModal({ isOpen, onClose, onConfirm, onUp
                   合同开始
                 </label>
                 <WheelDatePicker
+                  virtual
                   value={contractStart}
                   onChange={(v) => setContractStart(v)}
                   className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -417,6 +418,7 @@ export default function LandlordContractModal({ isOpen, onClose, onConfirm, onUp
                   合同结束
                 </label>
                 <WheelDatePicker
+                  virtual
                   value={contractEnd}
                   onChange={(v) => setContractEnd(v)}
                   className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -578,6 +580,7 @@ export default function LandlordContractModal({ isOpen, onClose, onConfirm, onUp
                     <div className="flex items-center gap-1.5">
                       <label className="text-xs text-gray-400 whitespace-nowrap w-10 shrink-0">应付日</label>
                       <WheelDatePicker
+                        virtual
                         defaultValue={bill.dueDate}
                         data-draft-index={i}
                         onChange={(v) => updateDraftBill(i, 'dueDate', v)}
@@ -597,6 +600,7 @@ export default function LandlordContractModal({ isOpen, onClose, onConfirm, onUp
                     <div className="flex items-center gap-1.5">
                       <label className="text-xs text-gray-400 whitespace-nowrap w-10 shrink-0">开始</label>
                       <WheelDatePicker
+                        virtual
                         defaultValue={bill.periodStart}
                         data-draft-index={i}
                         onChange={(v) => updateDraftBill(i, 'periodStart', v)}
@@ -606,6 +610,7 @@ export default function LandlordContractModal({ isOpen, onClose, onConfirm, onUp
                     <div className="flex items-center gap-1.5">
                       <label className="text-xs text-gray-400 whitespace-nowrap w-10 shrink-0">结束</label>
                       <WheelDatePicker
+                        virtual
                         defaultValue={bill.periodEnd}
                         data-draft-index={i}
                         onChange={(v) => updateDraftBill(i, 'periodEnd', v)}
