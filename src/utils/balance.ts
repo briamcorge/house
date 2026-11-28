@@ -1,17 +1,5 @@
 import { Bill } from '../types'
-import { freeDaysInPeriod } from './calculator'
-
-/** 30/360 日期解析：31→30，其余按字面（与 profit.ts 一致） */
-function to360(s: string): { y: number; m: number; d: number } {
-  const [y, m0, d0] = s.split('-').map(Number)
-  return { y, m: m0 - 1, d: Math.min(d0, 30) }
-}
-
-/** 30/360 间隔天数（含首尾，与 calculator.ts actualDays 及 profit.ts days360 一致） */
-function days360(a: string, b: string): number {
-  const da = to360(a), db = to360(b)
-  return (db.y - da.y) * 360 + (db.m - da.m) * 30 + (db.d - da.d) + 1
-}
+import { freeDaysInPeriod, daysInclusive360 as days360 } from './calculator'
 
 /** 取账单覆盖期：优先 periodStart/periodEnd，旧数据从 description 提取 */
 function getBillPeriod(bill: Bill): [string, string] | null {

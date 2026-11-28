@@ -8,7 +8,7 @@ import LandlordContractModal from '../components/LandlordContractModal'
 import BillSummaryModal from '../components/BillSummaryModal'
 import ConfirmModal from '../components/ConfirmModal'
 import AlertModal from '../components/AlertModal'
-import { add30Days, formatDate } from '../utils/calculator'
+import { formatDate } from '../utils/calculator'
 import { pinyinSortKey, matchText, todayLocal } from '../lib/utils'
 import { Edit2, Trash2, MoreVertical, Plus, Search, FileText, User } from 'lucide-react'
 

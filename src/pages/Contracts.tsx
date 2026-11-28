@@ -3,6 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom'
 import { useStore } from '../store/useStore'
 import { ChevronLeft, FileText, User, Phone, Calendar, Home, Search, BarChart3 } from 'lucide-react'
 import { formatRoomLabel } from '../lib/utils'
+import { daysUntil } from '../utils/calculator'
 
 type Filter = 'all' | 'active' | 'ended' | 'renewed' | 'expiring' | 'expired' | 'attention'
 
@@ -23,11 +24,11 @@ export default function Contracts() {
   }, [initState])
 
   const isExpiringSoon = (endDate: string) => {
-    const daysLeft = Math.ceil((new Date(endDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
+    const daysLeft = daysUntil(endDate)
     return daysLeft >= 0 && daysLeft <= 30
   }
   const isExpired = (endDate: string) => {
-    const daysLeft = Math.ceil((new Date(endDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
+    const daysLeft = daysUntil(endDate)
     return daysLeft < 0
   }
   // 判断租客是否为续约旧合同（endReason='renew' 或 被其他合同的 previousTenantId 指向）
@@ -166,7 +167,7 @@ export default function Contracts() {
                   const paid = cBills.filter(b => b.status === 'paid' && b.amount > 0).reduce((s, b) => s + b.amount, 0)
                   const refunded = cBills.filter(b => b.status === 'refunded' || (b.status === 'paid' && b.amount < 0)).reduce((s, b) => s + Math.abs(b.amount), 0)
                   const unpaid = cBills.filter(b => b.status !== 'paid' && b.status !== 'refunded' && b.amount > 0).reduce((s, b) => s + b.amount, 0)
-                  const daysLeft = Math.ceil((new Date(c.contractEnd).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
+                  const daysLeft = daysUntil(c.contractEnd)
                   return (
                     <div key={c.id} onClick={() => { if (prop) navigate(`/properties/${c.propertyId}`) }} className="bg-white rounded-xl border border-gray-100 p-3 cursor-pointer hover:shadow-md transition-shadow">
                       <div className="flex items-center justify-between">
@@ -234,7 +235,7 @@ export default function Contracts() {
                   const total = tBills.filter(b => b.status !== 'refunded' && b.amount > 0).reduce((s, b) => s + b.amount, 0)
                   const paid = tBills.filter(b => b.status === 'paid' && b.amount > 0).reduce((s, b) => s + b.amount, 0)
                   const unpaid = total - paid
-                  const daysLeft = Math.ceil((new Date(t.contractEnd).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
+                  const daysLeft = daysUntil(t.contractEnd)
                   return (
                     <div key={t.id} onClick={() => { const r = rooms.find(rm => rm.id === t.roomId); if (r) navigate(`/properties/${r.propertyId}/rooms/${t.roomId}`, { state: { selectedTenantId: t.id } }) }} className="bg-white rounded-xl border border-gray-100 p-3 cursor-pointer hover:shadow-md transition-shadow">
                       <div className="flex items-center justify-between">

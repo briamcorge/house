@@ -18,14 +18,13 @@ import { describe, it, expect } from 'vitest'
 import {
   parseDate360,
   diffDays360,
-  add30Days,
+  addDays360Str,
   repeatDueDate,
   calcCoveredPeriodEnd,
-  calculateDays30_360,
-  calculateRent30_360,
   formatDate,
-  formatCurrency,
   generateRentBills,
+  daysUntil,
+  toRealDate360,
 } from '../src/utils/calculator'
 import type { Date360 } from '../src/utils/calculator'
 import type { PaymentMethod } from '../src/types'
@@ -124,29 +123,9 @@ describe('diffDays360', () => {
 })
 
 // ============================================================
-// add30Days（公开入口，返回真实 Date）
+// add30Days 已于 2026-11-28 删除（全仓改为 addDays360Str，不再用 Date 算账期）
+// 原来的 5 个用例由下方 addDays360Str 的用例覆盖
 // ============================================================
-describe('add30Days', () => {
-  it('加 30 天 = 下一虚拟月同日', () => {
-    expect(formatDate(add30Days(new Date(2026, 0, 1), 30))).toBe('2026-02-01')
-  })
-
-  it('加 360 天 = 次年同日', () => {
-    expect(formatDate(add30Days(new Date(2026, 0, 1), 360))).toBe('2027-01-01')
-  })
-
-  it('加 0 天不变', () => {
-    expect(formatDate(add30Days(new Date(2026, 0, 1), 0))).toBe('2026-01-01')
-  })
-
-  it('负数天数跨年回退（-1 天 = 上月末，验证借位分支）', () => {
-    expect(formatDate(add30Days(new Date(2026, 0, 1), -1))).toBe('2025-12-30')
-  })
-
-  it('大跨度加 1000 天', () => {
-    expect(formatDate(add30Days(new Date(2026, 0, 1), 1000))).toBe('2028-10-11')
-  })
-})
 
 // ============================================================
 // repeatDueDate
@@ -215,41 +194,16 @@ describe('calcCoveredPeriodEnd', () => {
 })
 
 // ============================================================
-// 兼容旧签名的接口
+// 兼容旧签名的接口（calculateDays30_360 / calculateRent30_360 / formatCurrency
+// 已于 2026-11-28 删除：全仓无调用方，只被测试引用）
 // ============================================================
-describe('calculateDays30_360 / calculateRent30_360', () => {
-  it('一个月按 30 天', () => {
-    expect(calculateDays30_360(new Date(2026, 0, 1), new Date(2026, 1, 1))).toBe(30)
-  })
-
-  it('整年 360 天', () => {
-    expect(calculateDays30_360(new Date(2026, 0, 1), new Date(2027, 0, 1))).toBe(360)
-  })
-
-  it('月租 3000 整月 = 3000.00', () => {
-    expect(calculateRent30_360(3000, new Date(2026, 0, 1), new Date(2026, 1, 1))).toBe(3000)
-  })
-
-  it('月租 3000 半月 = 1500.00', () => {
-    expect(calculateRent30_360(3000, new Date(2026, 0, 1), new Date(2026, 0, 16))).toBe(1500)
-  })
-})
-
-describe('formatDate / formatCurrency', () => {
+describe('formatDate', () => {
   it('formatDate 月/日补零', () => {
     expect(formatDate(new Date(2026, 0, 5))).toBe('2026-01-05')
   })
 
   it('formatDate 双位数不受影响', () => {
     expect(formatDate(new Date(2026, 11, 31))).toBe('2026-12-31')
-  })
-
-  it('formatCurrency 保留两位小数', () => {
-    expect(formatCurrency(1500)).toBe('¥1500.00')
-  })
-
-  it('formatCurrency 负数带符号', () => {
-    expect(formatCurrency(-100.5)).toBe('¥-100.50')
   })
 })
 
@@ -460,45 +414,12 @@ describe('2 月虚拟日期无损往返', () => {
 // 变异测试补强（首轮变异得分 76.74%，以下用例针对存活变异集中的分支）
 // ============================================================
 
-// 存活最集中的一处：toDate360 的 2 月/闰年分支（20 个变异）
-// 原有真实 Date 用例只用了 1 月与 3 月，从未喂过 2 月，该分支整段未被覆盖。
-describe('真实 Date 的 2 月映射（calculateDays30_360）', () => {
-  it('平年 2月28 是普通日期（到 3/1 差 3 天）', () => {
-    expect(calculateDays30_360(new Date(2026, 1, 28), new Date(2026, 2, 1))).toBe(3)
-  })
+// toDate360 的 2 月分支已随 calculateDays30_360 一起删除（2026-11-28）：
+// 现在没有任何地方拿真实 Date 算账期，2 月的判定只存在于 parseDate360（字符串）。
 
-  it('闰年 2月28 是普通日期（到 3/1 差 3 天）', () => {
-    expect(calculateDays30_360(new Date(2028, 1, 28), new Date(2028, 2, 1))).toBe(3)
-  })
-
-  it('闰年 2月29 是普通日期（到 3/1 差 2 天）', () => {
-    expect(calculateDays30_360(new Date(2028, 1, 29), new Date(2028, 2, 1))).toBe(2)
-  })
-
-  it('平年 2月27 不是月末（到 3/1 差 4 天）', () => {
-    expect(calculateDays30_360(new Date(2026, 1, 27), new Date(2026, 2, 1))).toBe(4)
-  })
-
-  it('非 2 月的 28 号不做特殊映射（1/28 到 2/1 差 3 天）', () => {
-    expect(calculateDays30_360(new Date(2026, 0, 28), new Date(2026, 1, 1))).toBe(3)
-  })
-
-  it('31 号映射为 30 号（1/31 到 2/1 差 1 天）', () => {
-    expect(calculateDays30_360(new Date(2026, 0, 31), new Date(2026, 1, 1))).toBe(1)
-  })
-
-  it('世纪闰年 2000-02-29 是普通日期（到 3/1 差 2 天）', () => {
-    expect(calculateDays30_360(new Date(2000, 1, 29), new Date(2000, 2, 1))).toBe(2)
-  })
-
-  it('非闰世纪年 1900-02-28 是普通日期（到 3/1 差 3 天）', () => {
-    expect(calculateDays30_360(new Date(1900, 1, 28), new Date(1900, 2, 1))).toBe(3)
-  })
-})
-
-describe('add30Days 负数借位跨多年', () => {
-  it('回退 400 天走 yearsBack 循环（退回两年前）', () => {
-    expect(formatDate(add30Days(new Date(2026, 0, 1), -400))).toBe('2024-11-21')
+describe('addDays360Str 负数跨年回退', () => {
+  it('回退 400 天（跨两年）', () => {
+    expect(addDays360Str('2026-01-01', -400)).toBe('2024-11-21')
   })
 })
 
@@ -555,5 +476,53 @@ describe('末期被截断（合同末尾不足一整期）', () => {
     expect(bills).toHaveLength(3)
     expect(bills[0].periodStart).toBe('2026-01-01')
     expect(bills[2].periodEnd).toBe('2026-08-15')
+  })
+})
+
+// ============================================================
+// addDays360Str：业务日期一律在 360 空间加减（2026-11-28 修复 add30Days 停滞）
+// ============================================================
+describe('addDays360Str：360 空间加减，保留虚拟 2/29、2/30', () => {
+  it('2/28 加一天是 2/29（不是原地不动）', () => {
+    expect(addDays360Str('2027-02-28', 1)).toBe('2027-02-29')
+  })
+
+  it('2/29 加一天是 2/30', () => {
+    expect(addDays360Str('2027-02-29', 1)).toBe('2027-02-30')
+  })
+
+  it('2/30 加一天是 3/01（月末之后是次月第一天）', () => {
+    expect(addDays360Str('2027-02-30', 1)).toBe('2027-03-01')
+  })
+
+  it('续约：旧合同止于 2/28，新合同从 2/29 开始（不再与旧合同重叠）', () => {
+    const nextStart = addDays360Str('2027-02-28', 1)
+    expect(nextStart > '2027-02-28').toBe(true)
+  })
+
+  it('加 360 天回到同一天（下一年）', () => {
+    expect(addDays360Str('2026-11-30', 360)).toBe('2027-11-30')
+  })
+
+  it('与真实日历进位不同：new Date("2026-02-30") 会变成 3 月 2 日，这里不会', () => {
+    expect(addDays360Str('2026-01-30', 30)).toBe('2026-02-30')
+    expect(new Date('2026-02-30').getMonth()).toBe(2) // 3 月（证明真实日历会进位）
+  })
+})
+describe('daysUntil / toRealDate360：虚拟 2 月末按真实月末算', () => {
+  const day = 86400000
+  it('toRealDate360 把虚拟 2/30 落到平年 2/28', () => {
+    expect(formatDate(toRealDate360('2026-02-30'))).toBe('2026-02-28')
+    expect(formatDate(toRealDate360('2028-02-30'))).toBe('2028-02-29')
+  })
+
+  it('普通日期不受影响', () => {
+    expect(formatDate(toRealDate360('2026-11-30'))).toBe('2026-11-30')
+  })
+
+  it('daysUntil 用真实月末算，不会多出 2 天', () => {
+    const now = new Date(2026, 1, 20).getTime()
+    expect(daysUntil('2026-02-30', now)).toBe(8)
+    expect(daysUntil('2026-03-05', now)).toBe(13)
   })
 })

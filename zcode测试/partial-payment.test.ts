@@ -237,3 +237,78 @@ describe('部分收款 + 真实 store + 推送闸门', () => {
     expect(after.allPaid).toBe(before.allPaid)
   })
 })
+describe('applyPartialPayment：一次 set 完成两笔写入（2026-11-28 审计修复）', () => {
+  it('原账单变剩余额 + 新增已收账单', () => {
+    seedStore({ bills: [bill()] })
+    const plan = planPartialPayment({
+      bill: bill(), paidAmount: 400, paidDate: '2026-11-10', today: '2026-11-10',
+    })
+    const ok = useStore.getState().applyPartialPayment('b-1', plan.remainingPatch, plan.paidBill)
+    expect(ok).toBe(true)
+    const bills = useStore.getState().bills
+    expect(bills).toHaveLength(2)
+    expect(bills.find((b: any) => b.id === 'b-1')!.amount).toBe(600)
+    expect(bills.find((b: any) => b.status === 'paid')!.amount).toBe(400)
+  })
+
+  it('离线被拦时返回 false，且原账单原封不动（不会只写一半）', () => {
+    seedStore({ bills: [bill()] })
+    const plan = planPartialPayment({
+      bill: bill(), paidAmount: 400, paidDate: '2026-11-10', today: '2026-11-10',
+    })
+    const realNav = globalThis.navigator
+    vi.stubGlobal('navigator', { onLine: false })
+    vi.stubGlobal('window', { dispatchEvent: () => true, addEventListener: () => {}, removeEventListener: () => {} })
+    try {
+      const ok = useStore.getState().applyPartialPayment('b-1', plan.remainingPatch, plan.paidBill)
+      expect(ok).toBe(false)
+      const bills = useStore.getState().bills
+      expect(bills).toHaveLength(1)
+      expect(bills[0].amount).toBe(1000)
+    } finally {
+      vi.stubGlobal('navigator', realNav)
+    }
+  })
+})
+describe('部分收款：期间止于虚拟 2/30 时，剩余期从 3/01 开始', () => {
+  it('不会因为 new Date("2026-02-30") 进位而跳过 03-01、03-02', () => {
+    const b = bill({
+      amount: 4000,
+      periodStart: '2026-02-01',
+      periodEnd: '2026-03-30',
+      description: '第2期 月租 2026-02-01 ~ 2026-03-30',
+    })
+    const plan = planPartialPayment({
+      bill: b,
+      paidAmount: 2000,
+      paidDate: '2026-02-25',
+      today: '2026-02-25',
+      payPeriodStart: '2026-02-01',
+      payPeriodEnd: '2026-02-30',
+    })
+    expect(plan.remainingRange).toEqual({ start: '2026-03-01', end: '2026-03-30' })
+  })
+})
+
+// ============================================================
+// 押金判定统一（2026-11-28 审计第 10 条）：type=other + 描述含「押金」不计入收入
+// ============================================================
+describe('押金口径统一：描述含押金的 other 账单不算收入', () => {
+  it('已收押金（type=other、描述=押金）不计入 tenantIncome，也不进费用明细', () => {
+    const tenant = { id: 't1', name: '张三', roomId: 'r1', status: 'active', monthlyRent: 2000, contractStart: '2026-01-01', contractEnd: '2026-12-30' }
+    const room = { id: 'r1', propertyId: 'p1', label: 'A', status: 'occupied' }
+    const rentBill = {
+      id: 'b1', roomId: 'r1', tenantId: 't1', type: 'rent', amount: 2000, status: 'paid',
+      direction: 'receivable', dueDate: '2026-01-01', paidDate: '2026-01-01',
+      periodStart: '2026-01-01', periodEnd: '2026-01-30', description: '第1期 月租 2026-01-01 ~ 2026-01-30',
+    }
+    const depositAsOther = {
+      id: 'b2', roomId: 'r1', tenantId: 't1', type: 'other', amount: 2000, status: 'paid',
+      direction: 'receivable', dueDate: '2026-01-01', paidDate: '2026-01-01', description: '押金',
+    }
+    const res = calculatePeriodProfit('2026-01-01', '2026-01-30', 0, [tenant as any], [room as any], [rentBill as any, depositAsOther as any])
+    expect(res.tenantIncome).toBe(2000)
+    const depGroup = res.tenants[0].feeBreakdown.find((f: any) => f.label.includes('押金'))
+    expect(depGroup).toBeUndefined()
+  })
+})

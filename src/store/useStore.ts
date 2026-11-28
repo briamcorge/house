@@ -36,6 +36,8 @@ interface AppStore {
 
   addBill: (bill: Omit<Bill, 'id' | 'createdAt'>) => boolean
   updateBill: (id: string, bill: Partial<Bill>) => boolean
+  /** 部分收款：原账单改成剩余额 + 新增已收账单，必须在同一次 set 内完成（否则可能出现只写一半） */
+  applyPartialPayment: (billId: string, remainingPatch: Partial<Bill>, paidBill: Omit<Bill, 'id' | 'createdAt'>) => boolean
   deleteBill: (id: string) => void
 
   addLandlordContract: (contract: Omit<LandlordContract, 'id' | 'createdAt' | 'displayId'>) => string
@@ -151,7 +153,8 @@ export const useStore = create<AppStore>()(
 
       // 操作日志辅助
       const recordLog = (state: AppStore, action: AuditLogEntry['action'], entity: string, entityId?: string, details?: string): AuditLogEntry[] => {
-        return [...state.auditLogs, { id: createId(), timestamp: new Date().toISOString(), action, entity, entityId: entityId || '', details: details || '', createdAt: new Date().toISOString() }]
+        // 只保留最近 200 条：auditLogs 会随每次保存写进 localStorage，无限增长会顶到配额上限
+        return [...state.auditLogs, { id: createId(), timestamp: new Date().toISOString(), action, entity, entityId: entityId || '', details: details || '', createdAt: new Date().toISOString() }].slice(-200)
       }
 
       return {
@@ -331,10 +334,6 @@ export const useStore = create<AppStore>()(
             b.tenantId === id && b.status !== 'paid' && b.status !== 'refunded' && b.direction === 'receivable'
           )
           const remainingBills = state.bills.filter(b => !removedBills.includes(b))
-          // 合同结束日：退租日的前一天（退租当天已不住）
-          const d = new Date(checkoutDate)
-          d.setDate(d.getDate() - 1)
-          const contractEnd = d.toISOString().slice(0, 10)
           // 合同结束日保持原有值不变，新增 actualEffectiveEnd 字段表示实际退租日。
           // 历史数据中已有 contractEnd 被修改过的，由 profit.ts 从退租金账单推导。
           return {
@@ -423,6 +422,21 @@ export const useStore = create<AppStore>()(
               b.id === id ? { ...b, ...bill } : b
             ),
             auditLogs: recordLog(state, 'update', 'bill', id, current ? `¥${current.amount}` : ''),
+          }
+        }),
+
+      // 部分收款必须原子：改成两次 set 时，若第二次被写入闸门/离线拦下，
+      // 原账单已经变小、却没有对应的已收账单 → 钱凭空消失（2026-11-28 审计发现）。
+      applyPartialPayment: (billId, remainingPatch, paidBill) =>
+        set((state) => {
+          const now = new Date().toISOString()
+          const id = createId()
+          return {
+            bills: [
+              ...state.bills.map((b) => (b.id === billId ? { ...b, ...remainingPatch } : b)),
+              { ...paidBill, id, createdAt: now } as Bill,
+            ],
+            auditLogs: recordLog(state, 'update', 'bill', billId, `部分收款，剩余 ¥${remainingPatch.amount ?? ''}`),
           }
         }),
 

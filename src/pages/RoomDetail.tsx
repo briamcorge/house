@@ -10,7 +10,7 @@ import AlertModal from '../components/AlertModal'
 import { ChevronLeft, ChevronDown, ChevronRight, User, Phone, Calendar, Plus, FileText, Droplets, Zap, Flame, Receipt, Wifi, Sparkles, MoreVertical, History, Banknote, Handshake, ArrowLeftRight } from 'lucide-react'
 import HistoryTenantsModal from '../components/HistoryTenantsModal'
 import WheelDatePicker from '../components/WheelDatePicker'
-import { add30Days, formatDate, calcCoveredPeriodEnd, freeDaysInPeriod } from '../utils/calculator'
+import { addDays360Str, calcCoveredPeriodEnd, freeDaysInPeriod } from '../utils/calculator'
 import { todayLocal, formatRoomLabel } from '../lib/utils'
 import { planPartialPayment } from '../utils/payment-split'
 import { vibratePaymentSuccess } from '../lib/haptics'
@@ -20,7 +20,7 @@ export default function RoomDetail() {
   const navigate = useNavigate()
   const location = useLocation()
   const selectedTenantId = (location.state as { selectedTenantId?: string } | null)?.selectedTenantId
-  const { properties, rooms, tenants, bills, updateTenant, addBill, updateBill, createTenantContract, terminateTenant, restoreTenant, editTenantContract, renewTenantContract, deleteTenantAndBills, changeTenantRoom } = useStore()
+  const { properties, rooms, tenants, bills, updateTenant, addBill, updateBill, applyPartialPayment, createTenantContract, terminateTenant, restoreTenant, editTenantContract, renewTenantContract, deleteTenantAndBills, changeTenantRoom } = useStore()
 
   const property = properties.find(p => p.id === propertyId)
   const room = rooms.find(r => r.id === roomId)
@@ -293,7 +293,7 @@ export default function RoomDetail() {
                                     <>
                                       <button type="button" onClick={(e) => { e.stopPropagation(); setMenuOpenTenantId(null); setIsRenewal(false); setEditingTenant(t); setShowTenantModal(true) }} className="block w-full text-left px-3 py-1.5 text-xs text-gray-600 hover:bg-gray-50">编辑</button>
                                       <button type="button" onClick={(e) => { e.stopPropagation(); setMenuOpenTenantId(null); setRoomChangeTenant(t); setRoomChangeTarget(''); setShowRoomChange(true) }} className="block w-full text-left px-3 py-1.5 text-xs text-gray-600 hover:bg-gray-50">换房</button>
-                                      <button type="button" onClick={(e) => { e.stopPropagation(); setMenuOpenTenantId(null); setIsRenewal(true); setEditingTenant({ ...t, contractStart: formatDate(add30Days(new Date(t.contractEnd), 1)), contractEnd: formatDate(add30Days(new Date(t.contractEnd), 360)) }); setShowTenantModal(true) }} className="block w-full text-left px-3 py-1.5 text-xs text-green-600 hover:bg-gray-50">续约</button>
+                                      <button type="button" onClick={(e) => { e.stopPropagation(); setMenuOpenTenantId(null); setIsRenewal(true); setEditingTenant({ ...t, contractStart: addDays360Str(t.contractEnd, 1), contractEnd: addDays360Str(t.contractEnd, 360) }); setShowTenantModal(true) }} className="block w-full text-left px-3 py-1.5 text-xs text-green-600 hover:bg-gray-50">续约</button>
                                       <button type="button" onClick={(e) => { e.stopPropagation(); setMenuOpenTenantId(null); setCheckoutTenant(t) }} className="block w-full text-left px-3 py-1.5 text-xs text-red-600 hover:bg-gray-50">退租</button>
                                       <div className="border-t border-gray-50 my-1" />
                                       <button type="button" onClick={(e) => { e.stopPropagation(); setMenuOpenTenantId(null); setDeleteConfirm({ tenantId: t.id, isEnded: false }) }} className="block w-full text-left px-3 py-1.5 text-xs text-red-600 hover:bg-gray-50">删除</button>
@@ -604,10 +604,9 @@ export default function RoomDetail() {
                           ? (payRemainingDueDate || payConfirmBill.dueDate)
                           : undefined,
                       })
-                      const okUpdate = updateBill(payConfirmBill.id, plan.remainingPatch)
-                      const okAdd = addBill(plan.paidBill)
+                      const ok = applyPartialPayment(payConfirmBill.id, plan.remainingPatch, plan.paidBill)
                       // 离线/同步失败被拦截时保持弹窗打开并提示，避免「收款成功」假象
-                      if (!okUpdate || !okAdd) {
+                      if (!ok) {
                         setAlertState({ title: '提示', message: '网络异常，操作未保存，请稍后重试' })
                         return
                       }

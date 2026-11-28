@@ -1,5 +1,5 @@
 import { Bill } from '../types'
-import { formatDateLocal } from '../lib/utils'
+import { addDays360Str } from './calculator'
 
 const PERIOD_RE = /(\d{4}-\d{2}-\d{2})\s*~\s*(\d{4}-\d{2}-\d{2})/
 
@@ -49,9 +49,9 @@ export function planPartialPayment(input: PartialPaymentPlanInput): PartialPayme
   if (payPeriodStart && payPeriodEnd) {
     const origEnd = bill.periodEnd || bill.description?.match(PERIOD_RE)?.[2]
     if (origEnd) {
-      const nextDay = new Date(payPeriodEnd)
-      nextDay.setDate(nextDay.getDate() + 1)
-      const start = formatDateLocal(nextDay)
+      // 次日必须按 360 日历算：periodEnd 可能是虚拟 2/29、2/30，
+      // new Date('2026-02-30') 会被 JS 进位到 3 月 2 日 → 剩余期会跳过 03-01、03-02。
+      const start = addDays360Str(payPeriodEnd, 1)
       // 剩余期间反置时（本次收款已覆盖整期）保留原元数据，避免该期房租在利润里凭空消失。
       if (start <= origEnd) {
         remainingRange = { start, end: origEnd }

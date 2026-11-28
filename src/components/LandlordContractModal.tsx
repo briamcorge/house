@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { PaymentMethod } from '../types'
 import { X, Calendar, DollarSign, ChevronRight, ChevronLeft, User, Phone, ChevronDown } from 'lucide-react'
-import { formatDate, generateRentBills, DraftBill, add30Days, parseDate360, diffDays360 } from '../utils/calculator'
+import { formatDate, generateRentBills, DraftBill, addDays360Str, parseDate360, diffDays360 } from '../utils/calculator'
 import WheelDatePicker from './WheelDatePicker'
 
 interface LandlordContractModalProps {
@@ -69,7 +69,7 @@ export default function LandlordContractModal({ isOpen, onClose, onConfirm, onUp
     errorTimerRef.current = setTimeout(() => setter(''), 5000)
   }
 
-  const [contractEnd, setContractEnd] = useState(() => formatDate(add30Days(new Date(), 359)))
+  const [contractEnd, setContractEnd] = useState(() => addDays360Str(formatDate(new Date()), 359))
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('monthly')
   const [error, setError] = useState('')
   const [draftBills, setDraftBills] = useState<DraftBill[]>([])
@@ -88,12 +88,12 @@ export default function LandlordContractModal({ isOpen, onClose, onConfirm, onUp
       setLandlordName(existingName || '')
       setLandlordPhone(existingPhone || '')
       if (isRenewal && existingEnd) {
-        const newStart = formatDate(add30Days(new Date(existingEnd), 1))
+        const newStart = addDays360Str(existingEnd, 1)
         setContractStart(newStart)
-        setContractEnd(formatDate(add30Days(new Date(newStart), 359)))
+        setContractEnd(addDays360Str(existingEnd, 360))
       } else {
         setContractStart(existingStart || formatDate(new Date()))
-        setContractEnd(existingEnd || formatDate(add30Days(new Date(), 359)))
+        setContractEnd(existingEnd || addDays360Str(formatDate(new Date()), 359))
       }
       setPaymentMethod(existingPaymentMethod || 'monthly')
       setDeposit(existingDeposit?.toString() || '')
@@ -247,7 +247,7 @@ export default function LandlordContractModal({ isOpen, onClose, onConfirm, onUp
       showError(setError, '请选择合同日期')
       return
     }
-    if (new Date(contractEnd) <= new Date(contractStart)) {
+    if (contractEnd <= contractStart) {
       showError(setError, '合同结束日期必须晚于开始日期')
       return
     }

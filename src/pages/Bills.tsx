@@ -22,7 +22,7 @@ function getDaysLater(days: number): string {
 }
 
 export default function Bills() {
-  const { bills, properties, rooms, tenants, landlordContracts, addBill, updateBill, deleteBill } = useStore()
+  const { bills, properties, rooms, tenants, landlordContracts, addBill, updateBill, applyPartialPayment, deleteBill } = useStore()
   const location = useLocation()
   const navigate = useNavigate()
   const state = location.state as { direction?: BillDirection | 'all'; status?: Bill['status'] | 'all'; propertyId?: string; contractLabel?: string; filterStatus?: string } | null
@@ -821,10 +821,9 @@ export default function Bills() {
                         ? (payRemainingDueDate || payConfirmBill.dueDate)
                         : undefined,
                     })
-                    const okUpdate = updateBill(payConfirmBill.id, plan.remainingPatch)
-                    const okAdd = addBill(plan.paidBill)
+                    const ok = applyPartialPayment(payConfirmBill.id, plan.remainingPatch, plan.paidBill)
                     // 离线/同步失败被拦截时保持弹窗打开并提示，避免「收款成功」假象
-                    if (!okUpdate || !okAdd) {
+                    if (!ok) {
                       setAlertState({ title: '提示', message: '网络异常，操作未保存，请稍后重试' })
                       return
                     }

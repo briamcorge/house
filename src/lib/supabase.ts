@@ -2,6 +2,7 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js'
 import { dedupeDisplayIds } from './display-id'
 import { pushSyncLog } from './sync-log'
 import { getLocalDeletionReceipt, getLocalUnpayReceipt } from './deletion-receipt'
+import { addDays360Str } from '../utils/calculator'
 
 let _supabase: SupabaseClient | null = null
 
@@ -222,7 +223,8 @@ export function normalizeCloudData(cloudData: SupabaseData): SupabaseData {
       if (refund && refund.periodStart) return { ...t, effectiveEnd: refund.periodStart }
       // 没有退租金 → 用合同结束日+1天作为退租日（prev v4 contractEnd 减过1天）
       let ee = String(t.contractEnd || '')
-      if (ee) { const d = new Date(ee); d.setDate(d.getDate() + 1); ee = d.toISOString().slice(0, 10) }
+      // 360 空间加一天：contractEnd 可能是虚拟 2/30，用 new Date 会进位到 3 月 2 日
+      if (ee) ee = addDays360Str(ee, 1)
       return { ...t, effectiveEnd: ee }
     })
     // 给旧应付账单补 landlordContractId（按 propertyId + dueDate 落在合同日期范围内匹配）
@@ -586,14 +588,9 @@ export function writeLocalSnapshot(syncData: any): void {
   }
 }
 
-export function readLocalSnapshot(): { savedAt: number; data: any } | null {
-  try {
-    const cur = localStorage.getItem(LOCAL_SNAPSHOT_KEY)
-    return cur ? JSON.parse(cur) : null
-  } catch {
-    return null
-  }
-}
+// 本地快照只写不读：没有任何调用方读取它，唯一用途是极端情况下人工从
+// devtools 里把它导出来核对。不要接进加载路径（会用 3 分钟前的数据覆盖线上改动）。
+// 读取函数若无需要请勿恢复；需要恢复数据请走「导出 Excel」或云端 L1/L2。
 
 // 实际保存实现（仅供 saveCloudData 链内调用，勿直接使用）
 // maxRetries 默认 1：getUser 内部（auth-js）对 AuthRetryableFetchError 已有指数退避重试，

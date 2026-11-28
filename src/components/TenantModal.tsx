@@ -1,7 +1,7 @@
 ﻿import { useState, useEffect, useMemo, useRef } from 'react'
 import { Tenant, Property, Room, PaymentMethod } from '../types'
 import { X, User, Phone, Home, Calendar, DollarSign, ChevronRight, ChevronLeft, ChevronDown, Check } from 'lucide-react'
-import { formatDate, generateRentBills, applyVacancyAllowance, DraftBill, add30Days } from '../utils/calculator'
+import { formatDate, generateRentBills, applyVacancyAllowance, DraftBill, addDays360Str, parseDate360 } from '../utils/calculator'
 import { useStore } from '../store/useStore'
 import { formatRoomLabel } from '../lib/utils'
 import ConfirmModal from './ConfirmModal'
@@ -57,7 +57,7 @@ export default function TenantModal({ isOpen, onClose, onSave, onContractConfirm
     return () => document.removeEventListener('keydown', handleEsc)
   }, [isOpen, onClose])
 
-  const [contractEnd, setContractEnd] = useState(() => formatDate(add30Days(new Date(), 359)))
+  const [contractEnd, setContractEnd] = useState(() => addDays360Str(formatDate(new Date()), 359))
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('monthly')
   const [advanceDays, setAdvanceDays] = useState(0)
   const [advanceOpen, setAdvanceOpen] = useState(false)
@@ -136,14 +136,15 @@ export default function TenantModal({ isOpen, onClose, onSave, onContractConfirm
       setPhone('')
       setRoomId(selectedRoomId || '')
       const d = new Date()
-      setContractStart(formatDate(d))
+      const todayStr = formatDate(d)
+      setContractStart(todayStr)
       // 有选中房间时，合同结束期默认取业主合同结束期
       if (selectedRoomId) {
         const room = rooms.find(r => r.id === selectedRoomId)
         const lc = room ? landlordContracts.find(c => c.propertyId === room.propertyId && c.status === 'active') : null
-        setContractEnd(lc ? lc.contractEnd : formatDate(add30Days(d, 359)))
+        setContractEnd(lc ? lc.contractEnd : addDays360Str(todayStr, 359))
       } else {
-        setContractEnd(formatDate(add30Days(d, 359)))
+        setContractEnd(addDays360Str(todayStr, 359))
       }
       setPaymentMethod('monthly')
       setAdvanceDays(0)
@@ -211,7 +212,7 @@ export default function TenantModal({ isOpen, onClose, onSave, onContractConfirm
         extras.push({
           type: 'deposit',
           amount: diff,
-          dueDate: formatDate(new Date(contractStart)),
+          dueDate: contractStart,
           periodStart: contractStart,
           periodEnd: contractEnd,
           description: '押金补收',
@@ -224,7 +225,7 @@ export default function TenantModal({ isOpen, onClose, onSave, onContractConfirm
         extras.push({
           type: 'deposit',
           amount: diff, // negative amount = refund
-          dueDate: formatDate(new Date(contractStart)),
+          dueDate: contractStart,
           periodStart: contractStart,
           periodEnd: contractEnd,
           description: '退押金',
@@ -238,7 +239,7 @@ export default function TenantModal({ isOpen, onClose, onSave, onContractConfirm
         extras.push({
           type: 'deposit',
           amount: depositVal,
-          dueDate: formatDate(new Date(contractStart)),
+          dueDate: contractStart,
           periodStart: contractStart,
           periodEnd: contractEnd,
           description: '押金',
@@ -250,7 +251,7 @@ export default function TenantModal({ isOpen, onClose, onSave, onContractConfirm
       extras.push({
         type: 'other',
         amount: otherFeeVal,
-        dueDate: formatDate(new Date(contractStart)),
+        dueDate: contractStart,
         periodStart: contractStart,
         periodEnd: contractEnd,
         description: otherFeeName,
@@ -286,7 +287,7 @@ export default function TenantModal({ isOpen, onClose, onSave, onContractConfirm
       return
     }
 
-    if (new Date(contractEnd) <= new Date(contractStart)) {
+    if (contractEnd <= contractStart) {
       showError(setError, '合同结束日期必须晚于开始日期')
       return
     }
@@ -348,7 +349,7 @@ export default function TenantModal({ isOpen, onClose, onSave, onContractConfirm
         showError(setError, '请选择合同日期')
         return
       }
-      if (new Date(contractEnd) <= new Date(contractStart)) {
+      if (contractEnd <= contractStart) {
         showError(setError, '合同结束日期必须晚于开始日期')
         return
       }
@@ -493,9 +494,9 @@ export default function TenantModal({ isOpen, onClose, onSave, onContractConfirm
                 <span className="font-medium">{currentLandlordContract.contractStart} ~ {currentLandlordContract.contractEnd}</span>
                 <span className="text-blue-400 ml-1">
                   （{(() => {
-                    const s = new Date(currentLandlordContract.contractStart)
-                    const e = new Date(currentLandlordContract.contractEnd)
-                    const m = (e.getFullYear() - s.getFullYear()) * 12 + (e.getMonth() - s.getMonth())
+                    const s = parseDate360(currentLandlordContract.contractStart)
+                    const e = parseDate360(currentLandlordContract.contractEnd)
+                    const m = (e.y - s.y) * 12 + (e.m - s.m)
                     return `${m}个月`
                   })()}）
                 </span>

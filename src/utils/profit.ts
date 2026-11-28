@@ -1,19 +1,7 @@
 import { Tenant, Bill, Room } from '../types'
 import { formatRoomLabel } from '../lib/utils'
-import { freeDaysInPeriod } from './calculator'
-
-/** 30/360 日期解析：31→30，其余按字面（2 月可有 28/29/30） */
-function to360(s: string): { y: number; m: number; d: number } {
-  const [y, m0, d0] = s.split('-').map(Number)
-  return { y, m: m0 - 1, d: Math.min(d0, 30) }
-}
-
-/** 30/360 间隔天数（包含两端）：Feb 28→30 后算差；日期颠倒（a > b）返回 0 防御 */
-function days360(a: string, b: string): number {
-  const da = to360(a), db = to360(b)
-  const days = (db.y - da.y) * 360 + (db.m - da.m) * 30 + (db.d - da.d) + 1
-  return days > 0 ? days : 0
-}
+import { freeDaysInPeriod, daysInclusive360 as days360, addDays360Str } from './calculator'
+import { isDepositBill } from './balance'
 
 /** 取账单覆盖期：优先从 periodStart/periodEnd 字段，旧数据从 description 正则提取 */
 function getBillPeriod(bill: Bill): [string, string] | null {
@@ -212,6 +200,7 @@ export function calculatePeriodProfit(
     // 这些类型仍会在下方 feeBreakdown 明细中展示，但只展示不计数，属预期行为，不是漏算。
     const otherFeeBills = periodBills.filter(b =>
       (b.type === 'other' || b.type === 'sublease' || b.type === 'hygiene') &&
+      !isDepositBill(b) && // 「押金」可能被录成 other + 描述含押金，按统一规则排除（AGENTS：押金不计入收入）
       b.status === 'paid' // 利润只算已收的钱（未收费用不参与利润计算，与下方房租 paidRent 同一原则）
     )
     // ⚠️ 金额口径（与 paidRent 保持一致）：已收账单统一按「实收金额」paidAmount || amount 计算。
@@ -222,10 +211,10 @@ export function calculatePeriodProfit(
     // （rentPaid / allPaid）只检查房租账单，拦不住其他费用，必须在此按实收算。
     const otherFeePaidAmount = otherFeeBills.reduce((s, b) => s + (b.paidAmount || b.amount), 0)
 
-    // 生成费用明细清单（排除押金），按类型分组合并；非房租账单（卫管费等）按覆盖期分摊到周期
+    // 生成费用明细清单（排除押金，按统一规则判定），按类型分组合并；非房租账单（卫管费等）按覆盖期分摊到周期
     const feeGroups = new Map<string, FeeGroup>()
     periodBills
-      .filter(b => b.type !== 'deposit')
+      .filter(b => !isDepositBill(b))
       .forEach(b => {
         let label = ''
         if (b.type === 'rent') {
@@ -271,9 +260,8 @@ export function calculatePeriodProfit(
         if (period && period[0] > latestStart) latestStart = period[0]
       }
       if (latestStart) {
-        const d = new Date(latestStart)
-        d.setDate(d.getDate() - 1)
-        effectiveEnd = d.toISOString().slice(0, 10)
+        // 360 空间减一天：latestStart 可能是虚拟 2/29、2/30，用 new Date 会进位到 3 月
+        effectiveEnd = addDays360Str(latestStart, -1)
       }
     }
     const summary = calcBillBasedRent(periodRentBills, periodStart, periodEnd, effectiveEnd, {

@@ -9,20 +9,10 @@ export interface Date360 {
   d: number  // 日期 1-30（31号映射到30号）
 }
 
-/** 将 Date 转换为 30/360 日期（31号→30号，其余按字面） */
-function toDate360(date: Date): Date360 {
-  return { y: date.getFullYear(), m: date.getMonth(), d: Math.min(date.getDate(), 30) }
-}
-
 /** 从字符串"YYYY-MM-DD"解析 30/360 日期：31 号压成 30 号，其余按字面（2 月可有 28/29/30） */
 export function parseDate360(s: string): Date360 {
   const [y, m, d] = s.split('-').map(Number)
   return { y, m: m - 1, d: Math.min(d, 30) }
-}
-
-/** 格式化 30/360 日期为 YYYY-MM-DD */
-function formatDate360(d: Date360): string {
-  return `${d.y}-${String(d.m + 1).padStart(2, '0')}-${String(d.d).padStart(2, '0')}`
 }
 
 /** 落库/显示用的日期字符串：虚拟 2 月 29/30 号原样输出，不再折叠成月末
@@ -92,45 +82,46 @@ export function diffDays360(dateA: Date360, dateB: Date360): number {
   return Math.max(0, years * 360 + months * 30 + days)
 }
 
-/** 将 30/360 日期转换为真实 Date（2 月 29/30 号落到真实月末，避免溢出到 3 月） */
-function toRealDate(d: Date360): Date {
-  const lastDay = new Date(d.y, d.m + 1, 0).getDate()
-  return new Date(d.y, d.m, Math.min(d.d, lastDay))
+/**
+ * 含首尾的 30/360 天数（字符串入参）：2026-01-01 ~ 2026-01-30 = 30 天。
+ * 日期颠倒（a > b）返回 0。利润与余额统一用这一个实现，别再各写一份。
+ */
+export function daysInclusive360(a: string, b: string): number {
+  const da = parseDate360(a)
+  const db = parseDate360(b)
+  const n = (db.y - da.y) * 360 + (db.m - da.m) * 30 + (db.d - da.d) + 1
+  return n > 0 ? n : 0
 }
 
 // ============================================================
 // 对外接口（兼容旧签名）
 // ============================================================
 
-export function calculateDays30_360(startDate: Date, endDate: Date): number {
-  return diffDays360(toDate360(startDate), toDate360(endDate))
-}
-
-export function calculateRent30_360(
-  monthlyRent: number,
-  startDate: Date,
-  endDate: Date
-): number {
-  const days = calculateDays30_360(startDate, endDate)
-  const dailyRate = monthlyRent / 30
-  return Math.round(days * dailyRate * 100) / 100
-}
-
 export function formatDate(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
-export function formatCurrency(amount: number): string {
-  return `¥${amount.toFixed(2)}`
+/**
+ * 360 日历加 N 天，返回 360 日期字符串（保留虚拟 2/29、2/30）。
+ *
+ * ⚠️ 业务日期（合同起止、账单覆盖期、应收日）一律走这个函数，不要用
+ * `new Date(日期字符串)` 再加减：真实日历没有 2/29、2/30，
+ * `new Date('2026-02-30')` 会被 JS 进位成 3 月 2 日，导致账单期间凭空少几天。
+ */
+export function addDays360Str(dateStr: string, days: number): string {
+  return formatDate360Display(add30Days360(parseDate360(dateStr), days))
 }
 
-/**
- * 严格30/360日期加法：每月=30天，一年=360天。
- * 不论真实日历（大月小月2月），始终按30天/月计算。
- */
-export function add30Days(date: Date, days: number): Date {
-  const d360 = add30Days360(toDate360(date), days)
-  return toRealDate(d360)
+/** 账期日期 → 真实 Date（虚拟 2/29、2/30 落到当月真实月末），只用于「还剩几天」这类展示 */
+export function toRealDate360(dateStr: string): Date {
+  const d = parseDate360(dateStr)
+  const lastDay = new Date(d.y, d.m + 1, 0).getDate()
+  return new Date(d.y, d.m, Math.min(d.d, lastDay))
+}
+
+/** 距离某个账期日期还有几天（正 = 未到，负 = 已过）；虚拟 2 月末按真实月末算 */
+export function daysUntil(dateStr: string, nowMs: number = Date.now()): number {
+  return Math.ceil((toRealDate360(dateStr).getTime() - nowMs) / 86400000)
 }
 
 export interface DraftBill {

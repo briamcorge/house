@@ -5,6 +5,7 @@ import StatCard from '../components/StatCard'
 import { Building2, Users, Search, FileText } from 'lucide-react'
 import { formatMoney, todayLocal, daysFromTodayLocal, formatRoomLabel, pinyinKeys, matchText } from '../lib/utils'
 import { isCloudAuthoritative } from '../lib/cloud-sync-context'
+import { daysUntil } from '../utils/calculator'
 import { Property, Room, Tenant, LandlordContract } from '../types'
 
 export default function Home() {
@@ -64,7 +65,7 @@ export default function Home() {
   const expiringTenants = useMemo(() =>
     tenants.filter(t => {
       if (t.status !== 'active') return false
-      const daysLeft = Math.ceil((new Date(t.contractEnd).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
+      const daysLeft = daysUntil(t.contractEnd)
       return daysLeft >= 0 && daysLeft <= 30
     }),
     [tenants]
@@ -73,7 +74,7 @@ export default function Home() {
   const expiredTenants = useMemo(() =>
     tenants.filter(t => {
       if (t.status !== 'active') return false
-      const daysLeft = Math.ceil((new Date(t.contractEnd).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
+      const daysLeft = daysUntil(t.contractEnd)
       return daysLeft < 0
     }),
     [tenants]
@@ -82,7 +83,7 @@ export default function Home() {
   const expiringLandlords = useMemo(() =>
     landlordContracts.filter(c => {
       if (c.status !== 'active') return false
-      const daysLeft = Math.ceil((new Date(c.contractEnd).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
+      const daysLeft = daysUntil(c.contractEnd)
       return daysLeft >= 0 && daysLeft <= 30
     }),
     [landlordContracts]
@@ -91,7 +92,7 @@ export default function Home() {
   const expiredLandlords = useMemo(() =>
     landlordContracts.filter(c => {
       if (c.status !== 'active') return false
-      const daysLeft = Math.ceil((new Date(c.contractEnd).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
+      const daysLeft = daysUntil(c.contractEnd)
       return daysLeft < 0
     }),
     [landlordContracts]
