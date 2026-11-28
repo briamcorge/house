@@ -1,23 +1,23 @@
-﻿import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 interface WheelDatePickerProps {
-  value?: string // 鍙楁帶锛歒YYY-MM-DD
-  defaultValue?: string // 闈炲彈鎺?
+  value?: string // 受控：YYYY-MM-DD
+  defaultValue?: string // 非受控
   onChange?: (value: string) => void
-  min?: string // YYYY-MM-DD锛岄檺鍒跺彲閫夊勾浠借寖鍥?
+  min?: string // YYYY-MM-DD，限制可选年份范围
   max?: string // YYYY-MM-DD
-  title?: string // 寮圭獥鏍囬锛岄粯璁ゃ€岄€夋嫨鏃ユ湡銆?
-  virtual?: boolean // 璐︽湡妯″紡锛氭瘡鏈堝浐瀹?1-30 鍙凤紙2 鏈堣兘閫?29/30锛?
-  className?: string // 搴旂敤鍒拌Е鍙戞寜閽?
+  title?: string // 弹窗标题，默认「选择日期」
+  virtual?: boolean // 账期模式：每月固定 1-30 号（2 月能选 29/30）
+  className?: string // 应用到触发按钮
   disabled?: boolean
-  [key: string]: unknown // 鍏朵綑灞炴€ч€忎紶鍒拌Е鍙戞寜閽?
+  [key: string]: unknown // 其余属性透传到触发按钮
 }
 
-const ITEM_HEIGHT = 44 // 鍗曚釜閫夐」楂樺害 h-11 = 44px
+const ITEM_HEIGHT = 44 // 单个选项高度 h-11 = 44px
 
-/** 鐪熷疄鏈堜唤澶╂暟 */
-function realDaysInMonth(year: number, month: number): number {
-  // month 涓?1-12锛孞S Date 鏈堜唤 0 鍩猴紝浼?0 鍗充笂鏈堟渶鍚庝竴澶?
+/** 真实月份天数 */
+function daysInMonth(year: number, month: number): number {
+  // month 为 1-12，JS Date 月份 0 基，传 0 即上月最后一天
   return new Date(year, month, 0).getDate()
 }
 
@@ -25,7 +25,7 @@ function formatDate(year: number, month: number, day: number): string {
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
 }
 
-function parseDate(value: string | undefined, virtual: boolean): { year: number; month: number; day: number } | null {
+function parseDate(value: string | undefined, virtual = false): { year: number; month: number; day: number } | null {
   if (!value) return null
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
   if (!match) return null
@@ -33,7 +33,7 @@ function parseDate(value: string | undefined, virtual: boolean): { year: number;
   const month = Number(match[2])
   const day = Number(match[3])
   if (month < 1 || month > 12) return null
-  if (day < 1 || day > (virtual ? 30 : realDaysInMonth(year, month))) return null
+  if (day < 1 || day > (virtual ? 30 : daysInMonth(year, month))) return null
   return { year, month, day }
 }
 
@@ -52,13 +52,13 @@ function WheelColumn({ items, index, onSelect }: WheelColumnProps) {
     const el = columnRef.current
     if (!el) return
     if (!mountedRef.current) {
-      // 鎸傝浇锛堟墦寮€寮圭獥锛夋椂瀹氫綅鍒板綋鍓嶉€変腑椤?
+      // 挂载（打开弹窗）时定位到当前选中项
       mountedRef.current = true
       el.scrollTo({ top: index * ITEM_HEIGHT })
       return
     }
-    // 浠呭綋 index 鏄鍔ㄥ閮ㄥ彉鍖栵紙濡傚垏鎹㈡湀浠藉悗鏃ユ湡琚?clamp锛夋椂鏍℃浣嶇疆锛?
-    // 鏈垪鑷韩鎷栧姩寮曡捣鐨?index 鍙樺寲涓嶅仛 scrollTo锛岄伩鍏嶄笌鎵嬫寚婊氬姩鎵撴灦瀵艰嚧涓嶈窡鎵?
+    // 仅当 index 是被动外部变化（如切换月份后日期被 clamp）时校正位置；
+    // 本列自身拖动引起的 index 变化不做 scrollTo，避免与手指滚动打架导致不跟手
     if (index !== lastEmittedRef.current) {
       el.scrollTo({ top: index * ITEM_HEIGHT })
     }
@@ -89,7 +89,7 @@ function WheelColumn({ items, index, onSelect }: WheelColumnProps) {
           </div>
         ))}
       </div>
-      {/* 閫変腑琛屼笅鏂规寚绀虹嚎锛堥潤鎬侊紝涓庡弬鑰冨浘涓€鑷达級 */}
+      {/* 选中行下方指示线（静态，与参考图一致） */}
       <div className="pointer-events-none absolute left-1/2 top-[88px] h-px w-[72%] -translate-x-1/2 bg-gray-300" />
     </div>
   )
@@ -101,7 +101,7 @@ export default function WheelDatePicker({
   onChange,
   min,
   max,
-  title = '閫夋嫨鏃ユ湡',
+  title = '选择日期',
   virtual = false,
   className,
   disabled,
@@ -109,10 +109,10 @@ export default function WheelDatePicker({
 }: WheelDatePickerProps) {
   const [open, setOpen] = useState(false)
   const [internal, setInternal] = useState(defaultValue ?? '')
-  const dayCount = (y: number, m: number) => (virtual ? 30 : realDaysInMonth(y, m))
+  const dayCount = (y: number, m: number) => (virtual ? 30 : daysInMonth(y, m))
 
-  // 榛樿骞翠唤鑼冨洿锛堟棤 min/max 鏃讹級锛涒殸锔?涓嬫柟 yearStart/yearEnd 浼氬姩鎬佹墿灞曞埌鍖呭惈褰撳墠鍊煎勾浠斤紝
-  // 閬垮厤宸叉湁鍊艰秴鑼冨洿锛堝 Excel 瀵煎叆鐨勫巻鍙茶处鍗?2008 骞淬€?0 骞撮暱鍚堝悓鍒?2056 骞达級鏃舵墦寮€鍐嶇‘瀹氳闈欓粯绡℃敼
+  // 默认年份范围（无 min/max 时）；⚠️ 下方 yearStart/yearEnd 会动态扩展到包含当前值年份，
+  // 避免已有值超范围（如 Excel 导入的历史账单 2008 年、30 年长合同到 2056 年）时打开再确定被静默篡改
   const minYear = min ? Number(min.slice(0, 4)) : 2010
   const maxYear = max ? Number(max.slice(0, 4)) : 2050
   const parsedForRange = parseDate(value ?? internal, virtual)
@@ -193,7 +193,7 @@ export default function WheelDatePicker({
         disabled={disabled}
         onClick={openPicker}
       >
-        {displayValue ? displayValue : <span className="text-gray-400">閫夋嫨鏃ユ湡</span>}
+        {displayValue ? displayValue : <span className="text-gray-400">选择日期</span>}
       </button>
 
       {open && (
@@ -212,14 +212,14 @@ export default function WheelDatePicker({
                 className="flex-1 border-r border-gray-200 py-3 text-[15px] text-blue-600"
                 onClick={handleCancel}
               >
-                鍙栨秷
+                取消
               </button>
               <button
                 type="button"
                 className="flex-1 py-3 text-[15px] font-medium text-blue-600"
                 onClick={handleConfirm}
               >
-                纭畾
+                确定
               </button>
             </div>
           </div>
