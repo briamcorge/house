@@ -26,6 +26,7 @@ export default function Properties() {
   const [deleteStep1, setDeleteStep1] = useState<string | null>(null)
   const [deleteStep2, setDeleteStep2] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
+  const [rentMode, setRentMode] = useState<'整租' | '分租'>('整租')
 
   const getRoomCount = (propertyId: string) =>
     rooms.filter(r => r.propertyId === propertyId).length
@@ -96,19 +97,29 @@ export default function Properties() {
 
       <div className="px-4 pt-3">
         <div className="max-w-md mx-auto">
+          {/* 出租方式切换（与房间列表/业主 同一套 Tab 样式） */}
+          <div className="flex bg-gray-100 rounded-xl p-1 mb-3">
+            {(['整租', '分租'] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setRentMode(mode)}
+                className={`flex-1 py-2 rounded-lg text-sm font-medium transition-colors ${
+                  rentMode === mode ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-500'
+                }`}
+              >
+                {mode}（{properties.filter(p => getRentMode(p.id) === mode).length}）
+              </button>
+            ))}
+          </div>
+
           <div className="space-y-3">
-            {(['整租', '分租'] as const).map((mode) => {
-              const list = filteredProps.filter((p) => getRentMode(p.id) === mode)
-              if (list.length === 0) return null
-              return (
-                <div key={mode} className="space-y-3">
-                  <h2 className="text-xs font-medium text-gray-400 px-1">{mode}（{list.length}）</h2>
-                  {list.map((property) => (
+            {filteredProps.filter((p) => getRentMode(p.id) === rentMode).map((property) => (
               <div key={property.id} className="relative group">
                 <PropertyCard
                   property={property}
                   roomCount={getRoomCount(property.id)}
-                  rentMode={mode}
+                  rentMode={rentMode}
                   occupiedCount={rooms.filter(r => r.propertyId === property.id && r.status === 'occupied').length}
                   onClick={() => navigate(`/properties/${property.id}`)}
                   landlordName={(() => {
@@ -227,10 +238,7 @@ export default function Properties() {
                   )}
                 </div>
               </div>
-                  ))}
-                </div>
-              )
-            })}
+            ))}
             {properties.length === 0 && (
               <div className="text-center py-12">
                 <div className="w-20 h-20 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4">
