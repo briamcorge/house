@@ -37,7 +37,6 @@ export default function BillModal({ isOpen, onClose, onSave, properties, rooms, 
   const [amount, setAmount] = useState('')
   const [dueDate, setDueDate] = useState(formatDate(new Date()))
   const [paidDate, setPaidDate] = useState<string | undefined>(undefined)
-  const [paidAmount, setPaidAmount] = useState('')
   const [status, setStatus] = useState<Bill['status']>('pending')
   const [error, setError] = useState('')
   const [repeatMode, setRepeatMode] = useState(false)
@@ -72,7 +71,6 @@ export default function BillModal({ isOpen, onClose, onSave, properties, rooms, 
       setAmount(editingBill.amount.toString())
       setDueDate(editingBill.dueDate)
       setPaidDate(editingBill.paidDate)
-      setPaidAmount(editingBill.paidAmount?.toString() || '')
       setStatus(editingBill.status)
       setDescription(editingBill.description || '')
     } else {
@@ -92,7 +90,6 @@ export default function BillModal({ isOpen, onClose, onSave, properties, rooms, 
       setAmount('')
       setDueDate(formatDate(new Date()))
       setPaidDate(undefined)
-      setPaidAmount('')
       setStatus('pending')
       setDescription('')
       setRepeatMode(false)
@@ -153,18 +150,6 @@ export default function BillModal({ isOpen, onClose, onSave, properties, rooms, 
       return
     }
 
-    if (paidAmount) {
-      const paidAmtNum = parseFloat(paidAmount)
-      if (isNaN(paidAmtNum) || paidAmtNum <= 0) {
-        showError(setError, '实收金额必须大于 0')
-        return
-      }
-      if (paidAmtNum > amountNum) {
-        showError(setError, '实收金额不能大于账单金额')
-        return
-      }
-    }
-
     const baseData = {
       propertyId: direction === 'payable' ? propertyId : undefined,
       roomId: direction === 'receivable' ? roomId : undefined,
@@ -175,7 +160,9 @@ export default function BillModal({ isOpen, onClose, onSave, properties, rooms, 
       direction,
       dueDate,
       paidDate: status === 'paid' ? (paidDate || dueDate) : undefined,
-      paidAmount: paidAmount ? parseFloat(paidAmount) : undefined,
+      // 「实收金额」输入已于 2026-11-29 移除（部分收款统一走收款弹窗拆单）。
+      // 这里保留历史值，避免编辑一张导入过的账单时把已有的实收金额抹掉。
+      paidAmount: editingBill?.paidAmount,
       description: description || undefined,
     }
 
@@ -398,32 +385,16 @@ export default function BillModal({ isOpen, onClose, onSave, properties, rooms, 
           </div>
 
           {status === 'paid' && (
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block text-xs font-medium text-gray-700 mb-0.5">
-                  <Calendar className="w-3 h-3 inline mr-0.5" />
-                  实际日期
-                </label>
-                <WheelDatePicker
-                  value={paidDate || ''}
-                  onChange={(v) => setPaidDate(v)}
-                  className="w-full px-2.5 py-2 border border-gray-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-gray-700 mb-0.5">
-                  <DollarSign className="w-3 h-3 inline mr-0.5" />
-                  实收金额（留空全额）
-                </label>
-                <input
-                  type="number"
-                  value={paidAmount}
-                  onChange={(e) => setPaidAmount(e.target.value)}
-                  placeholder="留空全额"
-                  min="0"
-                  className="w-full px-2.5 py-2 border border-gray-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-0.5">
+                <Calendar className="w-3 h-3 inline mr-0.5" />
+                实际日期
+              </label>
+              <WheelDatePicker
+                value={paidDate || ''}
+                onChange={(v) => setPaidDate(v)}
+                className="w-full px-2.5 py-2 border border-gray-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
             </div>
           )}
 
