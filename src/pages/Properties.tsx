@@ -30,6 +30,12 @@ export default function Properties() {
   const getRoomCount = (propertyId: string) =>
     rooms.filter(r => r.propertyId === propertyId).length
 
+  /** 整租 = 只有一个「整租」房间；其余（含多房间、空房源）算分租 */
+  const getRentMode = (propertyId: string): '整租' | '分租' => {
+    const rs = rooms.filter(r => r.propertyId === propertyId)
+    return rs.length === 1 && rs[0].label === '整租' ? '整租' : '分租'
+  }
+
   const handleSaveProperty = (data: Omit<Property, 'id' | 'createdAt'>) => {
     if (editingProperty) {
       updateProperty(editingProperty.id, data)
@@ -91,11 +97,18 @@ export default function Properties() {
       <div className="px-4 pt-3">
         <div className="max-w-md mx-auto">
           <div className="space-y-3">
-            {filteredProps.map((property) => (
+            {(['整租', '分租'] as const).map((mode) => {
+              const list = filteredProps.filter((p) => getRentMode(p.id) === mode)
+              if (list.length === 0) return null
+              return (
+                <div key={mode} className="space-y-3">
+                  <h2 className="text-xs font-medium text-gray-400 px-1">{mode}（{list.length}）</h2>
+                  {list.map((property) => (
               <div key={property.id} className="relative group">
                 <PropertyCard
                   property={property}
                   roomCount={getRoomCount(property.id)}
+                  rentMode={mode}
                   occupiedCount={rooms.filter(r => r.propertyId === property.id && r.status === 'occupied').length}
                   onClick={() => navigate(`/properties/${property.id}`)}
                   landlordName={(() => {
@@ -214,7 +227,10 @@ export default function Properties() {
                   )}
                 </div>
               </div>
-            ))}
+                  ))}
+                </div>
+              )
+            })}
             {properties.length === 0 && (
               <div className="text-center py-12">
                 <div className="w-20 h-20 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4">

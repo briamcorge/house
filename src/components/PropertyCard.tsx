@@ -5,6 +5,8 @@ interface PropertyCardProps {
   property: Property
   roomCount: number
   occupiedCount: number
+  /** 出租方式：整租（只有一个「整租」房间）或分租（按房间出租） */
+  rentMode?: '整租' | '分租'
   landlordName?: string
   landlordMonthlyRent?: number
   billReceivable?: { paid: number; total: number }
@@ -15,7 +17,7 @@ interface PropertyCardProps {
 }
 
 export default function PropertyCard({
-  property, roomCount, occupiedCount, landlordName, landlordMonthlyRent,
+  property, roomCount, occupiedCount, rentMode, landlordName, landlordMonthlyRent,
   billReceivable, billPayable, onClick, onClickBill, showBills,
 }: PropertyCardProps) {
   const hasTenantBills = billReceivable && billReceivable.total > 0
@@ -30,6 +32,11 @@ export default function PropertyCard({
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
             <span className="font-semibold text-gray-900 text-sm truncate">{property.address}</span>
+            {rentMode && (
+              <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${
+                rentMode === '整租' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
+              }`}>{rentMode}</span>
+            )}
             {property.houseType && (
               <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-indigo-100 text-indigo-700 shrink-0">{property.houseType}</span>
             )}
