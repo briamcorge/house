@@ -20,7 +20,7 @@ export default function RoomDetail() {
   const navigate = useNavigate()
   const location = useLocation()
   const selectedTenantId = (location.state as { selectedTenantId?: string } | null)?.selectedTenantId
-  const { properties, rooms, tenants, bills, updateTenant, addBill, updateBill, applyPartialPayment, createTenantContract, terminateTenant, restoreTenant, editTenantContract, renewTenantContract, deleteTenantAndBills, changeTenantRoom } = useStore()
+  const { properties, rooms, tenants, bills, landlordContracts, updateTenant, addBill, updateBill, applyPartialPayment, createTenantContract, terminateTenant, restoreTenant, editTenantContract, renewTenantContract, deleteTenantAndBills, changeTenantRoom } = useStore()
 
   const property = properties.find(p => p.id === propertyId)
   const room = rooms.find(r => r.id === roomId)
@@ -443,6 +443,7 @@ export default function RoomDetail() {
         properties={properties}
         rooms={rooms}
         tenants={roomTenants}
+        landlordContracts={landlordContracts}
         defaultRoomId={roomId}
         defaultTenantId={billModalTenantId || undefined}
         defaultDirection="receivable"

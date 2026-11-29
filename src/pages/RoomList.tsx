@@ -12,6 +12,7 @@ import HistoryTenantsModal from '../components/HistoryTenantsModal'
 import LandlordContractModal from '../components/LandlordContractModal'
 import LandlordCheckoutModal from '../components/LandlordCheckoutModal'
 import LandlordContractDetailModal from '../components/LandlordContractDetailModal'
+import BillModal from '../components/BillModal'
 import ConfirmModal from '../components/ConfirmModal'
 import AlertModal from '../components/AlertModal'
 import { Plus, ChevronLeft, MoreVertical, UserPlus, Trash2, History } from 'lucide-react'
@@ -47,6 +48,7 @@ export default function RoomList() {
   const [contractConfirm, setContractConfirm] = useState<{ id: string; action: 'terminate' | 'delete' } | null>(null)
   const [landlordCheckout, setLandlordCheckout] = useState<{ id: string; name: string; deposit: number } | null>(null)
   const [detailContractId, setDetailContractId] = useState<string | null>(null)
+  const [addBillContractId, setAddBillContractId] = useState<string | null>(null)
 const [roomDeleteConfirm, setRoomDeleteConfirm] = useState<{ roomId: string; label: string } | null>(null)
 const [menuOpenContractId, setMenuOpenContractId] = useState<string | null>(null)
 const [activeTab, setActiveTab] = useState<'rooms' | 'contracts'>('rooms')
@@ -465,6 +467,20 @@ const [editContractPending, setEditContractPending] = useState<{
           }
         }}
         onDelete={() => { if (detailContractId) setContractConfirm({ id: detailContractId, action: 'delete' }) }}
+        onAddBill={() => setAddBillContractId(detailContractId)}
+      />
+
+      <BillModal
+        isOpen={addBillContractId !== null}
+        onClose={() => setAddBillContractId(null)}
+        onSave={(data) => { addBill(data); setAddBillContractId(null) }}
+        properties={properties}
+        rooms={rooms}
+        tenants={tenants}
+        landlordContracts={landlordContracts}
+        defaultDirection="payable"
+        defaultPropertyId={landlordContracts.find(c => c.id === addBillContractId)?.propertyId}
+        defaultLandlordContractId={addBillContractId || undefined}
       />
 
       <ConfirmModal

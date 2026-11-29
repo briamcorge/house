@@ -6,7 +6,7 @@ import BillModal from '../components/BillModal'
 import ConfirmModal from '../components/ConfirmModal'
 import AlertModal from '../components/AlertModal'
 import WheelDatePicker from '../components/WheelDatePicker'
-import { Plus, Search, Edit2, Trash2, MoreVertical, ChevronLeft, AlertTriangle, Copy } from 'lucide-react'
+import { Search, Edit2, Trash2, MoreVertical, ChevronLeft, AlertTriangle, Copy } from 'lucide-react'
 import { todayLocal, daysFromTodayLocal, formatRoomLabel } from '../lib/utils'
 import { copyText } from '../lib/bug-report/format'
 import { isCloudAuthoritative } from '../lib/cloud-sync-context'
@@ -664,17 +664,6 @@ export default function Bills() {
               </span>
             </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setEditingBill(undefined)
-              setShowModal(true)
-            }}
-            className="w-full mt-6 bg-blue-600 text-white py-4 rounded-xl font-medium hover:bg-blue-700 transition-colors flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <Plus className="w-5 h-5" />
-            添加账单
-          </button>
         </div>
       </div>
 
@@ -685,6 +674,7 @@ export default function Bills() {
         properties={properties}
         rooms={rooms}
         tenants={tenants}
+        landlordContracts={landlordContracts}
         editingBill={editingBill}
       />
 

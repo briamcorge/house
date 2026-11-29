@@ -1,5 +1,5 @@
 ﻿import { useState, useEffect, useMemo, useRef } from 'react'
-import { Bill, Property, Tenant, Room, BillDirection } from '../types'
+import { Bill, Property, Tenant, Room, BillDirection, LandlordContract } from '../types'
 import { X, Home, User, DollarSign, Calendar, FileText, Check, ChevronDown } from 'lucide-react'
 import { formatDate, repeatDueDate } from '../utils/calculator'
 import { formatRoomLabel } from '../lib/utils'
@@ -12,13 +12,18 @@ interface BillModalProps {
   properties: Property[]
   rooms: Room[]
   tenants: Tenant[]
+  /** 应付账单可归属到某份业主合同（2026-11-29 补：原先手工应付账单不挂合同，业主合同里看不到） */
+  landlordContracts?: LandlordContract[]
   editingBill?: Bill
   defaultRoomId?: string
   defaultTenantId?: string
   defaultDirection?: BillDirection
+  /** 应付账单预设：从业主合同详情进来时自动带房源与合同 */
+  defaultPropertyId?: string
+  defaultLandlordContractId?: string
 }
 
-export default function BillModal({ isOpen, onClose, onSave, properties, rooms, tenants, editingBill, defaultRoomId, defaultTenantId, defaultDirection }: BillModalProps) {
+export default function BillModal({ isOpen, onClose, onSave, properties, rooms, tenants, landlordContracts, editingBill, defaultRoomId, defaultTenantId, defaultDirection, defaultPropertyId, defaultLandlordContractId }: BillModalProps) {
   // 错误提示定时清理（组件卸载或重新打开时不再触发 setState）
   const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => () => { if (errorTimerRef.current) clearTimeout(errorTimerRef.current) }, [])
@@ -33,6 +38,7 @@ export default function BillModal({ isOpen, onClose, onSave, properties, rooms, 
   const [propertyId, setPropertyId] = useState('')
   const [roomId, setRoomId] = useState('')
   const [tenantId, setTenantId] = useState('')
+  const [landlordContractId, setLandlordContractId] = useState('')
   const [type, setType] = useState<Bill['type']>('rent')
   const [amount, setAmount] = useState('')
   const [dueDate, setDueDate] = useState(formatDate(new Date()))
@@ -54,6 +60,16 @@ export default function BillModal({ isOpen, onClose, onSave, properties, rooms, 
     [tenants, roomId]
   )
 
+  /** 应付账单可选的业主合同：该房源下的（编辑旧账单时，已结束的合同也要能显示出来） */
+  const payableContracts = useMemo(() => {
+    const list = (landlordContracts || []).filter(c => c.propertyId === propertyId)
+    const active = list.filter(c => c.status === 'active')
+    const current = editingBill?.landlordContractId
+      ? list.find(c => c.id === editingBill.landlordContractId)
+      : undefined
+    return current && !active.some(c => c.id === current.id) ? [...active, current] : active
+  }, [landlordContracts, propertyId, editingBill])
+
   const selectedRoomLabel = useMemo(() => {
     const room = rooms.find(r => r.id === roomId)
     if (!room) return ''
@@ -73,9 +89,10 @@ export default function BillModal({ isOpen, onClose, onSave, properties, rooms, 
       setPaidDate(editingBill.paidDate)
       setStatus(editingBill.status)
       setDescription(editingBill.description || '')
+      setLandlordContractId(editingBill.landlordContractId || '')
     } else {
       setDirection(defaultDirection || 'receivable')
-      setPropertyId('')
+      setPropertyId(defaultPropertyId || '')
       setRoomId(defaultRoomId || '')
       // 默认选中本房间的租客（优先用传入的 defaultTenantId）
       if (defaultTenantId) {
@@ -92,11 +109,12 @@ export default function BillModal({ isOpen, onClose, onSave, properties, rooms, 
       setPaidDate(undefined)
       setStatus('pending')
       setDescription('')
+      setLandlordContractId(defaultLandlordContractId || '')
       setRepeatMode(false)
       setRepeatCount(3)
     }
     setError('')
-  }, [isOpen, editingBill, defaultRoomId, defaultDirection])
+  }, [isOpen, editingBill, defaultRoomId, defaultDirection, defaultPropertyId, defaultLandlordContractId])
 
   // ESC键关闭
   useEffect(() => {
@@ -163,6 +181,7 @@ export default function BillModal({ isOpen, onClose, onSave, properties, rooms, 
       // 「实收金额」输入已于 2026-11-29 移除（部分收款统一走收款弹窗拆单）。
       // 这里保留历史值，避免编辑一张导入过的账单时把已有的实收金额抹掉。
       paidAmount: editingBill?.paidAmount,
+      landlordContractId: direction === 'payable' ? (landlordContractId || undefined) : undefined,
       description: description || undefined,
     }
 
@@ -317,6 +336,30 @@ export default function BillModal({ isOpen, onClose, onSave, properties, rooms, 
                     <ChevronDown className="w-4 h-4 text-gray-400 shrink-0" />
                   </button>
                 </div>
+              )}
+            </div>
+          )}
+
+          {direction === 'payable' && (
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-0.5">
+                <FileText className="w-3 h-3 inline mr-0.5" />
+                归属业主合同
+              </label>
+              <select
+                value={landlordContractId}
+                onChange={(e) => setLandlordContractId(e.target.value)}
+                className="w-full px-2.5 py-2 border border-gray-200 rounded-xl text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="">不归属（临时账单）</option>
+                {payableContracts.map(c => (
+                  <option key={c.id} value={c.id}>
+                    {c.displayId} · {c.contractStart} ~ {c.contractEnd} · ¥{c.monthlyRent}/月{c.status === 'active' ? '' : '（已结束）'}
+                  </option>
+                ))}
+              </select>
+              {propertyId && payableContracts.length === 0 && (
+                <p className="text-[10px] text-gray-400 mt-0.5">该房源没有生效中的业主合同</p>
               )}
             </div>
           )}
