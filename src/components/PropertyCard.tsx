@@ -31,12 +31,7 @@ export default function PropertyCard({
       <div className="flex items-center gap-3 pl-3 pr-11 py-2.5">
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
-            <span className="font-semibold text-gray-900 text-sm truncate">{property.address}</span>
-            {rentMode && (
-              <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${
-                rentMode === '整租' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
-              }`}>{rentMode}</span>
-            )}
+            <span className="font-semibold text-gray-900 text-sm leading-snug break-words min-w-0">{property.address}</span>
             {property.houseType && (
               <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-indigo-100 text-indigo-700 shrink-0">{property.houseType}</span>
             )}
@@ -44,10 +39,15 @@ export default function PropertyCard({
               <span className="text-[10px] text-gray-400 shrink-0">{property.area}㎡</span>
             )}
           </div>
-          <div className="text-[11px] text-gray-500 mt-0.5 flex items-center gap-1">
+          <div className="text-[11px] text-gray-500 mt-0.5 flex items-center gap-1 flex-wrap">
+            {rentMode && (
+              <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${
+                rentMode === '整租' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
+              }`}>{rentMode}</span>
+            )}
             {(landlordName || landlordMonthlyRent) && (
               <>
-                <User className="w-3 h-3" />
+                <User className="w-3 h-3 shrink-0" />
                 <span>{landlordName || '业主'} · ¥{landlordMonthlyRent?.toFixed(0) || '?'}/月</span>
                 <span className="text-gray-300 mx-0.5">·</span>
               </>
