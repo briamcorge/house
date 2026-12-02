@@ -33,6 +33,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # 逻辑回归闸门（245 个用例，约 2 秒）：红了不发版
+      - run: npm run test:zcode
       - run: npm run build
       - name: Fix SPA routing
         run: cp dist/index.html dist/404.html

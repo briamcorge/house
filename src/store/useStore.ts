@@ -404,8 +404,10 @@ export const useStore = create<AppStore>()(
         set((state) => {
           const now = new Date().toISOString()
           const id = createId()
+          // 收款时刻：建单即为已收/已退（退租退款、手工补录）时就是此刻
+          const paidAt = bill.status === 'paid' || bill.status === 'refunded' ? now : undefined
           return {
-            bills: [...state.bills, { ...bill, id, createdAt: now } as Bill],
+            bills: [...state.bills, { ...bill, id, paidAt, createdAt: now } as Bill],
             auditLogs: recordLog(state, 'create', 'bill', id, `¥${bill.amount} ${bill.type}`),
           }
         }),
@@ -417,9 +419,16 @@ export const useStore = create<AppStore>()(
           // 登记"撤回收款回执"，让推送闸门规则②放行这次付款回退（只豁免该 id 的付款回退，
           // 不豁免记录消失；陈旧设备没有回执，仍会被拦）。见 lib/deletion-receipt.ts。
           if (current?.paidDate && !bill.paidDate) recordLocalUnpay(id)
+          // 收款时刻：状态转入已收/已退时记此刻；退回未收/取消则清掉；普通编辑（改备注、改日期）
+          // 不刷新，保住真实收款先后。旧数据没有 paidAt 时不伪造（留给排序按 paidDate 兜底）。
+          const settled = (s?: Bill['status']) => s === 'paid' || s === 'refunded'
+          const nextStatus = bill.status ?? current?.status
+          const paidAt = settled(nextStatus)
+            ? (settled(current?.status) ? current?.paidAt : new Date().toISOString())
+            : undefined
           return {
             bills: state.bills.map((b) =>
-              b.id === id ? { ...b, ...bill } : b
+              b.id === id ? { ...b, ...bill, paidAt } : b
             ),
             auditLogs: recordLog(state, 'update', 'bill', id, current ? `¥${current.amount}` : ''),
           }
@@ -434,7 +443,7 @@ export const useStore = create<AppStore>()(
           return {
             bills: [
               ...state.bills.map((b) => (b.id === billId ? { ...b, ...remainingPatch } : b)),
-              { ...paidBill, id, createdAt: now } as Bill,
+              { ...paidBill, id, createdAt: now, paidAt: now } as Bill,
             ],
             auditLogs: recordLog(state, 'update', 'bill', billId, `部分收款，剩余 ¥${remainingPatch.amount ?? ''}`),
           }

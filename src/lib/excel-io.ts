@@ -118,6 +118,8 @@ export const COLUMNS: Record<SheetName, ColumnDef[]> = {
     { label: '覆盖结束', exportKey: 'periodEnd' },
     { label: '实收日', exportKey: '实收日', importKey: '_paidDateR' },
     { label: '实付日', exportKey: '实付日', importKey: 'paidDate' },
+    // 收款时刻（ISO）：只用来给同一天的流水排先后，界面显示仍用实收日/实付日
+    { label: '收款时刻', exportKey: 'paidAt' },
     { label: '业主合同ID', exportKey: 'landlordContractId' },
     { label: '期间描述', exportKey: 'description', aliases: ['描述'] },
     { label: '创建时间', exportKey: 'createdAt' },
@@ -176,7 +178,7 @@ export const DATE_FIELDS = new Set([
 export const STRING_FIELDS = new Set(['phone', 'landlordPhone', 'description'])
 
 /** ISO 时间戳字段：Excel 可能把 ISO 时间转成日期序列号，检测到序列号转回 ISO 字符串 */
-export const ISO_FIELDS = new Set(['createdAt'])
+export const ISO_FIELDS = new Set(['createdAt', 'paidAt'])
 
 /** 从描述中提取账单起止日（格式：第N期 xxx YYYY-MM-DD ~ YYYY-MM-DD） */
 export function extractPeriod(desc?: string): { startDate: string; endDate: string } {

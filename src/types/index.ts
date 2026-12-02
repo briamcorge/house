@@ -76,6 +76,8 @@ export interface Bill {
   direction: BillDirection
   dueDate: string
   paidDate?: string
+  /** 收/付款那一刻（ISO 时间戳，仅已收/已退账单有）。paidDate 只有日精度，同一天多笔靠它排先后 */
+  paidAt?: string
   description?: string
   createdAt: string
   /** 账单覆盖起止日（替代从 description 正则提取），新建账单时自动填入 */

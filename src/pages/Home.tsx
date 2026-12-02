@@ -6,6 +6,7 @@ import { Building2, Users, Search, FileText } from 'lucide-react'
 import { formatMoney, todayLocal, daysFromTodayLocal, formatRoomLabel, pinyinKeys, matchText } from '../lib/utils'
 import { isCloudAuthoritative } from '../lib/cloud-sync-context'
 import { daysUntil } from '../utils/calculator'
+import { recentTransactions as pickRecentTransactions } from '../utils/bill-order'
 import { Property, Room, Tenant, LandlordContract } from '../types'
 
 export default function Home() {
@@ -98,18 +99,8 @@ export default function Home() {
     [landlordContracts]
   )
 
-  const recentTransactions = useMemo(() =>
-    bills
-      .filter(b => b.status === 'paid' || b.status === 'refunded')
-      .map((b, i) => ({ b, i }))
-      .sort((x, y) =>
-        (y.b.paidDate || y.b.dueDate || '').localeCompare(x.b.paidDate || x.b.dueDate || '') ||
-        y.i - x.i
-      )
-      .map(x => x.b)
-      .slice(0, 6),
-    [bills]
-  )
+  // 「流水」按收钱先后倒序（口径见 utils/bill-order.ts）
+  const recentTransactions = useMemo(() => pickRecentTransactions(bills), [bills])
 
   if (loading) {
     return <SkeletonHome />
