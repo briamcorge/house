@@ -20,6 +20,8 @@ installModalScrollLock()
 // 必须赶在 HashRouter 首次渲染前写回（网页版刷新本来就保留页面，不做）。
 if (Capacitor.isNativePlatform()) {
   const route = routeToRestore(localStorage.getItem(LAST_ROUTE_KEY), window.location.hash)
+  // 用 location.hash 而非 replaceState：多一条根历史，返回键才有"上一页"可回
+  // （replaceState 后 canGoBack 为 false，深层页按返回键会没反应）
   if (route) window.location.hash = route
 }
 

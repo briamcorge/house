@@ -6,7 +6,8 @@ import { AlertTriangle, X, Lock, Loader2, Eye, EyeOff, CheckCircle2 } from "luci
 import { useAuth } from "./lib/auth-context";
 import { useStore, setCloudSyncBroken } from "./store/useStore";
 import { isSupabaseConfigured, getSupabase, updatePassword, getUserDisabledStatus, clearLocalDirty } from "./lib/supabase";
-import { skipNextCloudSave, setDeviceLockWriteFailed, isDeviceLockWriteFailed, useCloudSync, beginCloudLoad, applyCloudLoad, requestSaveRetry, markCloudAuthoritative } from "./lib/cloud-sync-context";
+import { skipNextCloudSave, setDeviceLockWriteFailed, isDeviceLockWriteFailed, useCloudSync, beginCloudLoad, applyCloudLoad, requestSaveRetry, markCloudAuthoritative, isCloudAuthoritative } from "./lib/cloud-sync-context";
+import { todayLocal } from "./lib/utils";
 import { pushAuthDiag, listSbSessionKeys, scanAuthSnapshot } from "./lib/auth-diag";
 import { clearAllLocalReceipts } from "./lib/deletion-receipt";
 import Home from "./pages/Home";
@@ -648,6 +649,32 @@ export default function App() {
     }
     window.addEventListener('device-kicked', handler)
     return () => window.removeEventListener('device-kicked', handler)
+  }, [])
+
+  // 自动标记逾期账单（每分钟检测一次）
+  // ⚠️ 必须等本会话首次云端加载建立权威后才执行（2026-09-24 同步覆盖缺陷修复）：
+  // 加载完成前本地可能只是陈旧缓存，提前把 pending 改成 overdue 会打上新的未同步标记，
+  // 使陈旧本地被判定为「比云端新」而整档推云覆盖（曾把云端已付账单改回逾期）。
+  // 2026-12-09 从 Home/Bills 上移到全局：冷启动可能恢复到任意页面，不再保证首页被挂载。
+  useEffect(() => {
+    const checkOverdue = () => {
+      if (!isCloudAuthoritative()) return
+      const today = todayLocal()
+      const currentBills = useStore.getState().bills
+      for (const bill of currentBills) {
+        if (bill.status === 'pending' && bill.dueDate < today) {
+          useStore.getState().updateBill(bill.id, { status: 'overdue' })
+        }
+      }
+    }
+    checkOverdue()
+    // 首次加载完成建立权威时（事件）自动补跑一次；此后每分钟定期检测
+    window.addEventListener('cloud-authoritative', checkOverdue)
+    const interval = setInterval(checkOverdue, 60000)
+    return () => {
+      window.removeEventListener('cloud-authoritative', checkOverdue)
+      clearInterval(interval)
+    }
   }, [])
 
   // 设备锁：定时轮询 + 页面可见性检查（解决手机浏览器后台节流问题）
