@@ -1,5 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { Capacitor } from '@capacitor/core'
+import { LAST_ROUTE_KEY, routeToRestore } from './lib/app-lifecycle'
 import { AuthProvider } from './lib/auth-context'
 import { CloudSyncProvider } from './lib/cloud-sync-context'
 import ErrorBoundary from './components/ErrorBoundary'
@@ -13,6 +15,13 @@ import './index.css'
 installGlobalErrorHandlers()
 installBugActionObserver()
 installModalScrollLock()
+
+// APK 冷启动恢复上次页面：Android 回收后台进程后 WebView 重载会丢掉 hash。
+// 必须赶在 HashRouter 首次渲染前写回（网页版刷新本来就保留页面，不做）。
+if (Capacitor.isNativePlatform()) {
+  const route = routeToRestore(localStorage.getItem(LAST_ROUTE_KEY), window.location.hash)
+  if (route) window.location.hash = route
+}
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

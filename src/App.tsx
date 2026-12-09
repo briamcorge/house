@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { HashRouter as Router, Routes, Route, useLocation, useNavigate } from "react-router-dom";
+import { Capacitor } from "@capacitor/core";
+import { LAST_ROUTE_KEY, isSessionResume } from "./lib/app-lifecycle";
 import { AlertTriangle, X, Lock, Loader2, Eye, EyeOff, CheckCircle2 } from "lucide-react";
 import { useAuth } from "./lib/auth-context";
 import { useStore, setCloudSyncBroken } from "./store/useStore";
@@ -28,6 +30,12 @@ import LoginPage from "./pages/LoginPage";
 // 注意：容器不能用 fill-mode 保留 transform，否则会改变页面内 position:fixed 弹窗的定位基准。
 function AppRoutes() {
   const location = useLocation()
+  // 记住最后所在页面：APK 冷启动由 main.tsx 恢复（网页版刷新本来就保留页面，不做）
+  useEffect(() => {
+    if (Capacitor.isNativePlatform()) {
+      localStorage.setItem(LAST_ROUTE_KEY, location.pathname + location.search)
+    }
+  }, [location.pathname, location.search])
   return (
     <div key={location.pathname} className="page-enter">
       <Routes location={location}>
@@ -240,6 +248,9 @@ export default function App() {
   const [showAuth, setShowAuth] = useState(false)
   const [passwordResetMode, setPasswordResetMode] = useState(false)
   const [justLoggedIn, setJustLoggedIn] = useState(false)
+  // 上一次渲染的 user：用来区分「回前台恢复会话」和「真正登录」。
+  // auth-js 切回前台会重发 SIGNED_IN（supabase/auth-js#579），有值即视为恢复。
+  const prevUserRef = useRef(currentUser)
   const [deviceTokenReady, setDeviceTokenReady] = useState(false)
   // 在线强制：断网检测 + 被阻止操作提示
   const [online, setOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true)
@@ -430,7 +441,8 @@ export default function App() {
       }
     }
 
-    if (lastEvent === 'SIGNED_IN' && currentUser) {
+    // 回前台恢复会话不算登录：登录初始化只在冷启动 / 真正登录时跑（否则会跳首页 + 白跑约 10 个请求）
+    if (lastEvent === 'SIGNED_IN' && currentUser && !isSessionResume(lastEvent, authReady, prevUserRef.current !== null)) {
       setShowAuth(false)
 
       // 停用检查：登录成功但账号已被停用 → 立即登出并提示
@@ -478,8 +490,9 @@ export default function App() {
         setDeviceTokenReady(true)
       }
 
-      // 登录成功后跳转首页
-      setJustLoggedIn(true)
+      // 登录成功后跳转首页。冷启动恢复会话不跳（authReady 为 true 才说明不是冷启动），
+      // 否则会覆盖 APK 冷启动恢复的页面。
+      if (authReady) setJustLoggedIn(true)
       // 数据冲突策略（云端优先）：本地有数据时先查云端——
       // 云端有数据 → 用云端覆盖本地（云端视为同步源）
       // 云端无数据 → 本地数据上传到云端（首次使用/云端被清）
@@ -560,6 +573,12 @@ export default function App() {
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastEvent])
+
+  // 记录上一次渲染的 user（供上面的 isSessionResume 判断用）。
+  // 必须排在上一个 effect 之后：同一提交里按定义顺序执行，SIGNED_IN 那块读到的才是「之前」的值。
+  useEffect(() => {
+    prevUserRef.current = currentUser
+  }, [currentUser])
 
   // 独立监听 password_recovery（上面 SIGNED_IN 里的判断不生效因为 lastEvent !== 'PASSWORD_RECOVERY'）
   useEffect(() => {
