@@ -564,6 +564,56 @@ export class PushGateBlockedError extends Error {
   }
 }
 
+// ── 云端版本 + 条件写（CAS，2026-12-09）─────────────────────────────────────
+// 背景：写入一直是「整档 upsert，后落库者胜」，陈旧设备能把新数据整档覆盖（10-09 事故同型）。
+// 现在写入带版本条件：只有「我读到的云端版本」仍是当前版本才允许覆盖，否则拒绝并提示。
+// 版本 = 服务端 updated_at（DB trigger 强制服务器时钟，见 sql/2026-09-06_updated_at_trigger.sql）。
+// ⚠️ 只在「加载结果被采用」和「自己写入成功」时更新；不持久化——刷新后先加载再写。
+// ⚠️ 未知版本时退回原来的无条件 upsert（首次上传、云端无数据、加载失败），行为与旧版一致。
+let _cloudVersion: string | null = null
+
+export function setCloudVersion(v: string | null) { _cloudVersion = v }
+
+/** 版本冲突：云端已被别处更新。UI 与闸门同样处理（保留本机 dirty、不自动重试）。 */
+export class CloudVersionConflictError extends Error {
+  constructor(message = '云端数据已被其他设备更新，本次保存已取消（避免覆盖新数据）') {
+    super(message)
+    this.name = 'CloudVersionConflictError'
+  }
+}
+
+/**
+ * 写云端 user_data：有版本走 CAS，无版本退回整档 upsert。
+ * 独立成函数便于单测（传入 stub client），调用方语义不变（失败返 error，冲突返 conflict）。
+ */
+export async function writeUserData(
+  sb: any,
+  userId: string,
+  syncData: SupabaseData,
+  lastWriter: string | null,
+  expectedVersion: string | null,
+): Promise<{ status: 'ok'; updatedAt: string | null } | { status: 'conflict' } | { status: 'error'; error?: any }> {
+  if (!expectedVersion) {
+    const { error } = await sb.from('user_data').upsert({
+      user_id: userId,
+      data: syncData,
+      updated_at: new Date().toISOString(),
+      last_writer: lastWriter,
+    }, { onConflict: 'user_id' })
+    return error ? { status: 'error', error } : { status: 'ok', updatedAt: null }
+  }
+  const { data, error } = await sb
+    .from('user_data')
+    .update({ data: syncData, last_writer: lastWriter })
+    .eq('user_id', userId)
+    .eq('updated_at', expectedVersion)
+    .select('updated_at')
+  if (error) return { status: 'error', error }
+  // 0 行 = 版本已变（或被删行）：不写、不重试，交给 UI 提示重新加载
+  if (!data || data.length === 0) return { status: 'conflict' }
+  return { status: 'ok', updatedAt: data[0]?.updated_at ? String(data[0].updated_at) : null }
+}
+
 // ── 本地快照兜底（2026-10-09 加）─────────────────────────────────────────────
 // L1/L2（user_data_history / daily_snapshots）都在同一个 Supabase 项目里，
 // 项目一旦不可用则两者同时失效。这里在保存成功后另存一份到本机 localStorage，
@@ -668,21 +718,29 @@ async function saveCloudDataInner(syncData: SupabaseData, maxRetries = 1): Promi
     throw new PushGateBlockedError(gate.reason, gate.details)
   }
 
-  const { data, error } = await sb
-    .from('user_data')
-    .upsert({
-      user_id: user.id,
-      data: syncData,
-      updated_at: new Date().toISOString(),
-      last_writer: lastWriter,
-    }, { onConflict: 'user_id' })
+  // 条件写（CAS，2026-12-09）：已知云端版本时，只有版本没变才允许覆盖；
+  // 未知版本（首次上传/从未加载成功）退回整档 upsert，与旧行为完全一致。
+  const expectedVersion = _cloudVersion
+  const write = await writeUserData(sb, user.id, syncData, lastWriter, expectedVersion)
 
-  if (error) {
-    console.error('[saveCloudData] 保存失败:', error)
+  if (write.status === 'error') {
+    console.error('[saveCloudData] 保存失败:', write.error)
     return false
   }
 
-  console.log('[saveCloudData] 保存成功:', data)
+  if (write.status === 'conflict') {
+    // 0 行 = 云端版本已变（或被删行）。不猜、不重试：交给 UI 提示重新加载。
+    // ⚠️ 有一种良性误报：上次写入已落库但响应丢了，重试时会撞到「版本已变」。
+    // 这里不做 last_writer 自证（管理员恢复数据时该列不会变，会误判成自己写的 → 静默丢改动），
+    // 宁可显式弹横幅让用户确认一次。
+    console.error('[saveCloudData] 云端版本已变化，拒绝覆盖:', { expectedVersion })
+    throw new CloudVersionConflictError()
+  }
+
+  // 立刻记下新版本：万一后面的验证读失败，下次保存也不会误判成冲突
+  if (write.updatedAt) _cloudVersion = write.updatedAt
+
+  console.log('[saveCloudData] 保存成功:', { cas: !!expectedVersion })
   
   // 验证：立即读取刚保存的数据
   console.log('[saveCloudData] 验证保存结果...')
@@ -698,6 +756,8 @@ async function saveCloudDataInner(syncData: SupabaseData, maxRetries = 1): Promi
   }
   
   if (verifyData) {
+    // 版本以服务端返回值为准（upsert 分支只有这里能拿到新版本）
+    if (verifyData.updated_at) _cloudVersion = String(verifyData.updated_at)
     const savedData = verifyData.data as SupabaseData
     console.log('[saveCloudData] ✅ 验证成功:', {
       properties: savedData.properties.length,

@@ -1,7 +1,7 @@
 import { createContext, useContext, useState, useRef, useCallback, useEffect, ReactNode } from 'react'
 import { useAuth } from './auth-context'
 import { useStore } from '../store/useStore'
-import { isSupabaseConfigured, saveCloudData, loadCloudData, getSupabase, normalizeCloudData, getLocalDirtyAt, clearLocalDirty, isLocalNewerThanCloud, isDirtyStampedDuringLoad, setCloudSummary, setCloudSummaryFromCloud, clearCloudSummary, PushGateBlockedError } from './supabase'
+import { isSupabaseConfigured, saveCloudData, loadCloudData, getSupabase, normalizeCloudData, getLocalDirtyAt, clearLocalDirty, isLocalNewerThanCloud, isDirtyStampedDuringLoad, setCloudSummary, setCloudSummaryFromCloud, clearCloudSummary, PushGateBlockedError, CloudVersionConflictError, setCloudVersion } from './supabase'
 import { pushAuthDiag } from './auth-diag'
 import { pushSyncLog, setLastSyncOkAt } from './sync-log'
 import { clearAllLocalReceipts } from './deletion-receipt'
@@ -125,7 +125,11 @@ export function markCloudAuthoritative() {
 }
 
 /** 登出/切换用户时复位：新会话需重新等待首次加载建立权威 */
-export function resetCloudAuthoritative() { _cloudAuthoritative = false }
+export function resetCloudAuthoritative() {
+  _cloudAuthoritative = false
+  // CAS 版本跟着会话走：换账号后旧版本无意义，未知版本时写入退回整档 upsert
+  setCloudVersion(null)
+}
 
 export function beginCloudLoad(): number {
   // 加载进行中 → 尚未建立权威；记录窗口起点供 applyCloudLoad 区分加载窗口内的脏标记
@@ -152,6 +156,8 @@ export function applyCloudLoad(token: number, result: { data: any; updatedAt: st
   if (!dirtyStampedDuringLoad && dirtyAt && result.updatedAt && isLocalNewerThanCloud(dirtyAt, result.updatedAt)) {
     // 窗口前（上一会话遗留）的真实未同步改动 → 保留本地，此时本地即权威
     markCloudAuthoritative()
+    // CAS 版本用云端当前版本：本地接下来要推的就是这一版之上，版本没再变才允许写
+    setCloudVersion(result.updatedAt)
     return 'kept-local'
   }
   const normalized = normalizeCloudData(result.data)
@@ -169,6 +175,8 @@ export function applyCloudLoad(token: number, result: { data: any; updatedAt: st
   // 本机未同步的删除 / 撤回收款回执随本次覆盖作废（云端为准，本地改动不再需要豁免）
   clearAllLocalReceipts()
   markCloudAuthoritative()
+  // 记住这份云端数据的版本：下次保存以它为 CAS 基准
+  setCloudVersion(result.updatedAt)
   return 'applied'
 }
 
@@ -396,6 +404,20 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
         setGateBlocked({ reason: (e as PushGateBlockedError).message, details: (e as PushGateBlockedError).details })
         setLastError(null)
         pushSyncLog('save_fail', `推送闸门拦截（${elapsed}ms）：已阻止上传，未重试`)
+        return false
+      }
+
+      // ── 版本冲突（CAS，2026-12-09）────────────────────────────────────────
+      // 云端已被别的设备更新，本次不上传。与闸门同样：不自动重试（版本不会自己变回去），
+      // 保留 dirty 和本机改动，只显示红横幅；「以云端为准」= 放弃本机改动重新加载。
+      if (e instanceof CloudVersionConflictError) {
+        setStatus('error')
+        setGateBlocked({
+          reason: (e as Error).message,
+          details: ['本机改动仍保留在本地；点「以云端为准」会重新加载云端最新数据（放弃本机未上传的改动）。'],
+        })
+        setLastError(null)
+        pushSyncLog('save_fail', `版本冲突（${elapsed}ms）：云端已被其他设备更新，未上传、未重试`)
         return false
       }
 
