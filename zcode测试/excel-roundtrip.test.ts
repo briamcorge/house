@@ -93,9 +93,10 @@ const TENANTS: Tenant[] = [
 
 const BILLS: Bill[] = [
   {
-    // 应收已收 + 部分收款（paidAmount）
+    // 应收已收 + 部分收款（paidAmount）+ 拆单来源（2026-12-15 补列，往返必须保留）
     id: 'b1', propertyId: 'p1', roomId: 'r1', tenantId: 't1', amount: 2600, paidAmount: 1300,
     type: 'rent', status: 'paid', direction: 'receivable', dueDate: '2026-02-05', paidDate: '2026-02-03',
+    splitFromBillId: 'b3',
     description: '第1期 月租 2026-01-15 ~ 2026-02-13', periodStart: '2026-01-15', periodEnd: '2026-02-13',
     createdAt: '2026-01-10T02:00:00.000Z',
   },
@@ -329,6 +330,7 @@ describe('导出 → 导入 往返无损', () => {
       {
         id: 'b1', propertyId: 'p1', roomId: 'r1', tenantId: 't1', amount: 2600, paidAmount: 1300,
         type: 'rent', status: 'paid', direction: 'receivable', dueDate: '2026-02-05', paidDate: '2026-02-03',
+        splitFromBillId: 'b3',
         description: '第1期 月租 2026-01-15 ~ 2026-02-13', periodStart: '2026-01-15', periodEnd: '2026-02-13',
         createdAt: '2026-01-10T02:00:00.000Z',
       },
@@ -511,6 +513,39 @@ describe('旧备份兼容（v1.293 之前的导出没有免租两列）', () => 
       expect('vacancyStart' in row, `第${i + 1}行不应有 vacancyStart`).toBe(false)
       expect('vacancyEnd' in row, `第${i + 1}行不应有 vacancyEnd`).toBe(false)
       expect(validateImportRow('租客', row, i)).toEqual([])
+    }
+  })
+
+  it('缺「提前天数」列（旧备份）：advanceDays 兜底为 0，校验通过（否则续约生成账单到期日变 NaN）', () => {
+    const aoa = sheetToAoa('租客', buildSheetRows('租客', fixture()))
+    const labels = aoa[0] as string[]
+    const drop = new Set([labels.indexOf('提前天数')])
+    const legacy = aoa.map(row => row.filter((_, i) => !drop.has(i)))
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(legacy), '租客')
+    const read = XLSX.read(new Uint8Array(XLSX.write(wb, { bookType: 'xlsx', type: 'array' })), { type: 'array' })
+    const rows = postProcessRows('租客', parseSheetRows(XLSX.utils.sheet_to_json(read.Sheets['租客']) as Record<string, unknown>[], '租客'))
+
+    expect(rows.map(r => r.advanceDays)).toEqual(TENANTS.map(() => 0))
+    for (const [i, row] of rows.entries()) {
+      expect(validateImportRow('租客', row, i)).toEqual([])
+    }
+  })
+
+  it('缺「拆单来源ID」列（旧备份）：照常通过，splitFromBillId 为 undefined', () => {
+    const aoa = sheetToAoa('账单', buildSheetRows('账单', fixture()))
+    const labels = aoa[0] as string[]
+    const drop = new Set([labels.indexOf('拆单来源ID')])
+    const legacy = aoa.map(row => row.filter((_, i) => !drop.has(i)))
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(legacy), '账单')
+    const read = XLSX.read(new Uint8Array(XLSX.write(wb, { bookType: 'xlsx', type: 'array' })), { type: 'array' })
+    const rows = postProcessRows('账单', parseSheetRows(XLSX.utils.sheet_to_json(read.Sheets['账单']) as Record<string, unknown>[], '账单'))
+
+    expect(rows).toHaveLength(BILLS.length)
+    for (const row of rows) expect(row.splitFromBillId).toBeUndefined()
+    for (const [i, row] of rows.entries()) {
+      expect(validateImportRow('账单', row, i)).toEqual([])
     }
   })
 

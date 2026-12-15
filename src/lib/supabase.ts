@@ -337,8 +337,13 @@ export async function updateLastActive(): Promise<void> {
 //   链锁只负责不同调用方之间不再交错。）
 let _cloudWriteChain: Promise<unknown> = Promise.resolve()
 
-export function saveCloudData(syncData: SupabaseData, maxRetries = 1): Promise<boolean> {
-  const run = () => saveCloudDataInner(syncData, maxRetries)
+export interface SaveCloudOptions {
+  /** 仅「用户二次确认的 Excel 导入」使用：整档覆盖是明确意图，跳过推送闸门 */
+  skipPushGate?: boolean
+}
+
+export function saveCloudData(syncData: SupabaseData, maxRetries = 1, options?: SaveCloudOptions): Promise<boolean> {
+  const run = () => saveCloudDataInner(syncData, maxRetries, options)
   // 上一笔无论成败都排在其后（then(run, run)），队列永不断链
   const next = _cloudWriteChain.then(run, run)
   _cloudWriteChain = next.catch(() => undefined)
@@ -645,7 +650,7 @@ export function writeLocalSnapshot(syncData: any): void {
 // 实际保存实现（仅供 saveCloudData 链内调用，勿直接使用）
 // maxRetries 默认 1：getUser 内部（auth-js）对 AuthRetryableFetchError 已有指数退避重试，
 // 外层再重试会放大最坏耗时，故只保留 1 次尝试（2026-09-05 Oracle 审查修复）。
-async function saveCloudDataInner(syncData: SupabaseData, maxRetries = 1): Promise<boolean> {
+async function saveCloudDataInner(syncData: SupabaseData, maxRetries = 1, options?: SaveCloudOptions): Promise<boolean> {
   const sb = getSupabase()
   if (!sb) {
     console.error('[saveCloudData] Supabase 未配置')
@@ -701,21 +706,24 @@ async function saveCloudDataInner(syncData: SupabaseData, maxRetries = 1): Promi
 
   // ── 推送前闸门（2026-10-09 事故后加）────────────────────────────────────
   // 摘要可能缺失或过期（>5 分钟）→ 回读一次云端重建基线；否则纯内存比对，零额外请求。
-  const summaryStale = !_cloudSummary || Date.now() - _cloudSummary.at > SUMMARY_FRESH_MS
-  if (summaryStale) {
-    try {
-      const { data: cur } = await sb.from('user_data').select('data').eq('user_id', user.id).maybeSingle()
-      // 云端原文先归一化再当基线（2026-10-10 口径统一，与加载路径一致；
-      // 归一化会合法清理退租遗留账单等，用原文会自我误拦）
-      if (cur?.data) setCloudSummaryFromCloud(cur.data as SupabaseData)
-    } catch (e) {
-      console.warn('[cloudGuard] 回读云端摘要失败，本次跳过闸门:', e)
+  // 唯一豁免：用户二次确认过的 Excel 导入（显式整档覆盖，含回滚旧备份），闸门只防静默推送。
+  if (!options?.skipPushGate) {
+    const summaryStale = !_cloudSummary || Date.now() - _cloudSummary.at > SUMMARY_FRESH_MS
+    if (summaryStale) {
+      try {
+        const { data: cur } = await sb.from('user_data').select('data').eq('user_id', user.id).maybeSingle()
+        // 云端原文先归一化再当基线（2026-10-10 口径统一，与加载路径一致；
+        // 归一化会合法清理退租遗留账单等，用原文会自我误拦）
+        if (cur?.data) setCloudSummaryFromCloud(cur.data as SupabaseData)
+      } catch (e) {
+        console.warn('[cloudGuard] 回读云端摘要失败，本次跳过闸门:', e)
+      }
     }
-  }
-  const gate = checkPushGate(syncData)
-  if (gate.blocked) {
-    console.error('[cloudGuard] 已阻止本次上传：', gate.details)
-    throw new PushGateBlockedError(gate.reason, gate.details)
+    const gate = checkPushGate(syncData)
+    if (gate.blocked) {
+      console.error('[cloudGuard] 已阻止本次上传：', gate.details)
+      throw new PushGateBlockedError(gate.reason, gate.details)
+    }
   }
 
   // 条件写（CAS，2026-12-09）：已知云端版本时，只有版本没变才允许覆盖；

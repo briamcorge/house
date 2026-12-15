@@ -121,6 +121,8 @@ export const COLUMNS: Record<SheetName, ColumnDef[]> = {
     // 收款时刻（ISO）：只用来给同一天的流水排先后，界面显示仍用实收日/实付日
     { label: '收款时刻', exportKey: 'paidAt' },
     { label: '业主合同ID', exportKey: 'landlordContractId' },
+    // 拆单产生的已收账单指向剩余账单（2026-12-15 补列：此前往返丢该字段，撤回并回退化成猜测）
+    { label: '拆单来源ID', exportKey: 'splitFromBillId' },
     { label: '期间描述', exportKey: 'description', aliases: ['描述'] },
     { label: '创建时间', exportKey: 'createdAt' },
   ],
@@ -381,6 +383,8 @@ export function postProcessRows(sheet: SheetName, rows: Record<string, unknown>[
         ...t,
         deposit: Number(t.deposit) > 0 ? Number(t.deposit) : undefined,
         pendingBills: parsePendingBills(t.pendingBills),
+        // 缺列/空值兜底 0：此前 undefined 传入 generateRentBills 会让 Math.min 得 NaN，到期日变 NaN
+        advanceDays: Number.isFinite(Number(t.advanceDays)) ? Number(t.advanceDays) : 0,
       }))
     case '账单':
       return rows.map(b => {

@@ -245,7 +245,7 @@ export function generateRentBills(
   const periodDays = periodMonths * 30
   // 防御性钳制提前天数：不允许负数（提前付款），且不超过一期长度，
   // 否则后续期账单的到期日会漂移到合同开始日之前（或逐期提前漂移）
-  const adv = Math.max(0, Math.min(advanceDays, periodDays))
+  const adv = Math.max(0, Math.min(Number.isFinite(advanceDays) ? advanceDays : 0, periodDays))
   const totalDays = diffDays360(start, end)
   const nPeriods = Math.max(1, Math.ceil(totalDays / periodDays))
 

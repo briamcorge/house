@@ -8,7 +8,7 @@ import WheelDatePicker from '../components/WheelDatePicker'
 import * as XLSX from 'xlsx'
 import { APP_VERSION } from '../version'
 import { useAuth } from '../lib/auth-context'
-import { isSupabaseConfigured, signOut, checkIsAdmin, saveCloudData, setLocalDirtyAt, clearLocalDirty, getCloudUpdatedAt, updatePassword } from '../lib/supabase'
+import { isSupabaseConfigured, signOut, checkIsAdmin, saveCloudData, clearLocalDirty, getCloudUpdatedAt, updatePassword } from '../lib/supabase'
 import { useCloudSync } from '../lib/cloud-sync-context'
 import { pushAuthDiag, getAuthDiag, clearAuthDiag, AuthDiagEntry } from '../lib/auth-diag'
 import { getSyncLog, getLastSyncOkAt } from '../lib/sync-log'
@@ -259,6 +259,11 @@ const [showPropPickerForProfit, setShowPropPickerForProfit] = useState(false)
     // 检测是否在 Capacitor 原生环境
     const isCapacitor = !!(window as any).Capacitor?.isNativePlatform?.()
 
+    const logExport = () => {
+      const s = useStore.getState()
+      useStore.setState({ auditLogs: [...s.auditLogs, { id: Date.now().toString(), timestamp: new Date().toISOString(), action: 'export', entity: 'excel', details: `导出Excel (${SHEET_NAMES.length}个表)`, createdAt: new Date().toISOString() }] })
+    }
+
     if (isCapacitor) {
       try {
         const { Filesystem, Directory } = await import('@capacitor/filesystem')
@@ -285,6 +290,7 @@ const [showPropPickerForProfit, setShowPropPickerForProfit] = useState(false)
         })
         // 清理临时文件
         await Filesystem.deleteFile({ path: fileName, directory: Directory.Cache }).catch(() => {})
+        logExport()
         return
       } catch (e) {
         console.warn('Capacitor 导出失败，降级到 Web API:', e)
@@ -312,8 +318,7 @@ const [showPropPickerForProfit, setShowPropPickerForProfit] = useState(false)
       return
     }
     // 操作日志
-    const s = useStore.getState()
-    useStore.setState({ auditLogs: [...s.auditLogs, { id: Date.now().toString(), timestamp: new Date().toISOString(), action: 'export', entity: 'excel', details: `导出Excel (${SHEET_NAMES.length}个表)`, createdAt: new Date().toISOString() }] })
+    logExport()
   }
 
   // 导出排查日志（同步日志 + 诊断日志）为纯文本 .log 文件，供开发者定位同步问题
@@ -460,14 +465,16 @@ const [showPropPickerForProfit, setShowPropPickerForProfit] = useState(false)
 
         // ─── 行级校验 ───
         const allErrors: string[] = []
+        let invalidRowCount = 0
         // 去重 + 逐表校验：ID 重复的行报错并跳过，且不再报该行的字段错误（与原实现一致）
         const validateSheet = (sheetName: SheetName, rows: Record<string, unknown>[]) => {
           const { ok, errors } = findDuplicateIds(sheetName, rows)
           allErrors.push(...errors)
           return rows.filter((row, i) => {
-            if (!ok[i]) return false
+            if (!ok[i]) { invalidRowCount++; return false }
             const e = validateImportRow(sheetName, row, i)
             allErrors.push(...e)
+            if (e.length > 0) invalidRowCount++
             return e.length === 0
           })
         }
@@ -486,10 +493,10 @@ const [showPropPickerForProfit, setShowPropPickerForProfit] = useState(false)
         const billDup = findDuplicateIds('账单', rawBills)
         allErrors.push(...billDup.errors)
         const validBills = rawBills.filter((row, i) => {
-          if (!billDup.ok[i]) return false
+          if (!billDup.ok[i]) { invalidRowCount++; return false }
           const e = validateImportRow('账单', row, i)
           allErrors.push(...e)
-          if (e.length > 0) return false
+          if (e.length > 0) { invalidRowCount++; return false }
           const refProblems = findMissingRefs(row, tenantIds, roomIds, contractIds)
           if (refProblems.length > 0) {
             billWarnings.push(`[账单 第${i + 1}行] ${refProblems.join('；')}`)
@@ -498,7 +505,7 @@ const [showPropPickerForProfit, setShowPropPickerForProfit] = useState(false)
           return true
         })
 
-        const totalInvalid = allErrors.length
+        const totalInvalidRows = invalidRowCount
         if (billWarnings.length > 0) {
           console.warn(`⚠️ ${billWarnings.length} 条账单因引用不存在的租客/房间/业主合同被跳过:\n` + billWarnings.join('\n'))
         }
@@ -576,7 +583,43 @@ const [showPropPickerForProfit, setShowPropPickerForProfit] = useState(false)
         const riskConfirmText = hasImportRisk ? '我已了解风险，仍要导入' : '导入'
         const riskVariant = hasImportRisk ? 'danger' as const : 'default' as const
 
-        if (totalInvalid > 0) {
+        // 导入落库：先写云、成功后再换本地（2026-12-15）。
+        // 导入已过二次确认 = 用户明确的整档覆盖 → skipPushGate 豁免推送闸门（闸门只防静默旧数据推送）；
+        // 写云失败时本地原样不动，避免「本地已换、云端换不了」的半态（旧备份回滚曾被闸门永久拦死）。
+        const commitImport = async () => {
+          const payload = {
+            properties: validProps as any[],
+            rooms: validRooms as any[],
+            tenants: validTenants as any[],
+            bills: validBills as any[],
+            landlordContracts: validContracts as any[],
+            profitRecords: validProfitRecords as any[],
+            trash: useStore.getState().trash,
+          }
+          try {
+            const saved = await saveCloudData(payload, 1, { skipPushGate: true })
+            console.log('Excel 导入后云端保存结果:', saved ? '成功' : '失败')
+            if (!saved) {
+              console.error('❌ 导入后云端保存失败，请检查控制台 [saveCloudData] 日志')
+              setAlertState({ title: '导入未生效', message: '云端写入失败，本地数据未改动，不会丢失。\n\n可能原因：\n1. 网络连接问题\n2. 登录状态失效\n\n请检查后重试；详细错误见浏览器控制台（F12）。', variant: 'error' })
+              return
+            }
+            console.log('✅ Excel 数据已成功保存到云端')
+          } catch (err) {
+            console.error('云端保存异常', err)
+            setAlertState({ title: '导入未生效', message: '云端写入失败，本地数据未改动：' + (err as Error).message, variant: 'error' })
+            return
+          }
+          const s2 = useStore.getState()
+          useStore.setState({
+            ...payload,
+            auditLogs: [...s2.auditLogs, { id: Date.now().toString(), timestamp: new Date().toISOString(), action: 'import', entity: 'excel', details: `导入Excel (${validProps.length}房源 ${validRooms.length}房间 ${validTenants.length}租客 ${validBills.length}账单)`, createdAt: new Date().toISOString() }],
+          })
+          clearLocalDirty()
+          window.location.reload()
+        }
+
+        if (totalInvalidRows > 0) {
           const summary = [
             `📋 导入校验结果：`,
             `  房源: ${validProps.length}/${rawProps.length}`,
@@ -584,139 +627,30 @@ const [showPropPickerForProfit, setShowPropPickerForProfit] = useState(false)
             `  代理合同: ${validContracts.length}/${rawContracts.length}`,
             `  租客: ${validTenants.length}/${rawTenants.length}`,
             `  账单: ${validBills.length}/${rawBills.length}`,
-            `  共 ${totalInvalid} 条错误（仅显示前10条）：`,
+            `  共 ${allErrors.length} 条错误（仅显示前10条）：`,
             ...allErrors.slice(0, 10),
           ].join('\n')
           console.warn(summary)
-          const doImportAll = async () => {
-            const props = validProps
-            const roomList = validRooms
-            const contractList = validContracts
-            const tenantList = validTenants
-            const billList = validBills
-            const profitList = validProfitRecords
-
-            const s2 = useStore.getState()
-            useStore.setState({
-              properties: props as any[],
-              rooms: roomList as any[],
-              landlordContracts: contractList as any[],
-              tenants: tenantList as any[],
-              bills: billList as any[],
-              profitRecords: profitList as any[],
-              trash: s2.trash,
-              auditLogs: [...s2.auditLogs, { id: Date.now().toString(), timestamp: new Date().toISOString(), action: 'import', entity: 'excel', details: `导入Excel (${props.length}房源 ${roomList.length}房间 ${tenantList.length}租客 ${billList.length}账单)`, createdAt: new Date().toISOString() }],
-            })
-            // ⚠️ 写本地未同步标记：即使云端保存失败，reload 后时间戳保护也会保留本地导入数据
-            //（不被云端旧数据覆盖），并在下次启动时自动重试同步（2026-09-03 导入丢数据漏洞修复）
-            setLocalDirtyAt()
-
-            try {
-              const saved = await saveCloudData({
-                properties: props as any[],
-                rooms: roomList as any[],
-                tenants: tenantList as any[],
-                bills: billList as any[],
-                landlordContracts: contractList as any[],
-                profitRecords: profitList as any[],
-                trash: s2.trash,
-              })
-              console.log('Excel 导入后云端保存结果:', saved ? '成功' : '失败')
-              if (!saved) {
-                console.error('❌ 云端保存失败，请检查控制台 [saveCloudData] 日志')
-                setAlertState({ title: '云端同步失败', message: 'Excel 数据已保存在本机，但云端同步失败，不会丢失。\n\n下次打开 App 时会自动重试同步。\n\n可能原因：\n1. 网络连接问题\n2. 登录状态失效\n\n请打开浏览器控制台（F12）查看详细错误。', variant: 'error' })
-                // ⚠️ 保存失败时不刷新——本地导入数据保留，由 dirty 时间戳保护在下次启动自动同步，
-                // 避免刷新后被云端旧数据覆盖（2026-09-03 导入丢数据漏洞修复）
-                return
-              } else {
-                console.log('✅ Excel 数据已成功保存到云端')
-                // 整文档已确认入云 → 清除未同步标记（2026-09-06 二阶段修复：此前不清除，
-                // 残留的 dirty 标记会让本设备日后被误判为「有未同步新数据」而把旧档冒充最新推云）
-                clearLocalDirty()
-              }
-            } catch (err) {
-              console.error('云端保存异常', err)
-              setAlertState({ title: '云端同步失败', message: 'Excel 数据已保存在本机，但云端同步失败，不会丢失。下次打开 App 时会自动重试同步：' + (err as Error).message, variant: 'error' })
-              return
-            }
-
-            window.location.reload()
-          }
           setConfirmAction({
             title: '导入数据',
-            message: `共 ${allErrors.length} 行数据校验不通过（已跳过），确定导入 ${validProps.length + validRooms.length + validContracts.length + validTenants.length + validBills.length + validProfitRecords.length} 条有效数据？\n\n详细错误请查看控制台 (F12)${refWarningText}${riskWarningBlock}`,
+            message: `共 ${totalInvalidRows} 行数据校验不通过（已跳过），确定导入 ${validProps.length + validRooms.length + validContracts.length + validTenants.length + validBills.length + validProfitRecords.length} 条有效数据？\n\n详细错误请查看控制台 (F12)${refWarningText}${riskWarningBlock}`,
             variant: riskVariant,
             confirmText: riskConfirmText,
             cancelText: '取消',
-            onAction: doImportAll,
+            onAction: commitImport,
           })
           e.target.value = ''
           return
         }
 
         // 无校验错误，仍弹确认框（防止部分 sheet 缺失时静默清空其他实体）
-        const doImportClean = async () => {
-          const props = validProps
-          const roomList = validRooms
-          const contractList = validContracts
-          const tenantList = validTenants
-          const billList = validBills
-          const profitList = validProfitRecords
-
-          const s2 = useStore.getState()
-          useStore.setState({
-            properties: props as any[],
-            rooms: roomList as any[],
-            landlordContracts: contractList as any[],
-            tenants: tenantList as any[],
-            bills: billList as any[],
-            profitRecords: profitList as any[],
-            trash: s2.trash,
-            auditLogs: [...s2.auditLogs, { id: Date.now().toString(), timestamp: new Date().toISOString(), action: 'import', entity: 'excel', details: `导入Excel (${props.length}房源 ${roomList.length}房间 ${tenantList.length}租客 ${billList.length}账单)`, createdAt: new Date().toISOString() }],
-          })
-          // ⚠️ 写本地未同步标记：即使云端保存失败，reload 后时间戳保护也会保留本地导入数据
-          //（不被云端旧数据覆盖），并在下次启动时自动重试同步（2026-09-03 导入丢数据漏洞修复）
-          setLocalDirtyAt()
-
-          try {
-            const saved = await saveCloudData({
-              properties: props as any[],
-              rooms: roomList as any[],
-              tenants: tenantList as any[],
-              bills: billList as any[],
-              landlordContracts: contractList as any[],
-              profitRecords: profitList as any[],
-              trash: s2.trash,
-            })
-            console.log('Excel 导入后云端保存结果:', saved ? '成功' : '失败')
-            if (!saved) {
-              console.error('❌ 云端保存失败，请检查控制台 [saveCloudData] 日志')
-              setAlertState({ title: '云端同步失败', message: 'Excel 数据已保存在本机，但云端同步失败，不会丢失。\n\n下次打开 App 时会自动重试同步。\n\n可能原因：\n1. 网络连接问题\n2. 登录状态失效\n\n请打开浏览器控制台（F12）查看详细错误。', variant: 'error' })
-              // ⚠️ 保存失败时不刷新——本地导入数据保留，由 dirty 时间戳保护在下次启动自动同步，
-              // 避免刷新后被云端旧数据覆盖（2026-09-03 导入丢数据漏洞修复）
-              return
-            } else {
-              console.log('✅ Excel 数据已成功保存到云端')
-              // 整文档已确认入云 → 清除未同步标记（2026-09-06 二阶段修复：此前不清除，
-              // 残留的 dirty 标记会让本设备日后被误判为「有未同步新数据」而把旧档冒充最新推云）
-              clearLocalDirty()
-            }
-          } catch (err) {
-            console.error('云端保存异常', err)
-            setAlertState({ title: '云端同步失败', message: 'Excel 数据已保存在本机，但云端同步失败，不会丢失。下次打开 App 时会自动重试同步：' + (err as Error).message, variant: 'error' })
-            return
-          }
-
-          window.location.reload()
-        }
-        // 无校验错误：确认后再导入（导入会替换现有全部数据）
         setConfirmAction({
           title: '导入数据',
           message: `将从 Excel 导入 ${validProps.length} 房源、${validRooms.length} 房间、${validContracts.length} 代理合同、${validTenants.length} 租客、${validBills.length} 账单、${validProfitRecords.length} 利润记录。\n\n⚠️ 导入将替换当前所有数据，确定继续？${refWarningText}${riskWarningBlock}`,
           variant: riskVariant,
           confirmText: riskConfirmText,
           cancelText: '取消',
-          onAction: doImportClean,
+          onAction: commitImport,
         })
         e.target.value = ''
       } catch (err) {

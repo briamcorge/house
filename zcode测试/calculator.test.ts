@@ -269,6 +269,13 @@ describe('generateRentBills 具体值', () => {
     expect(bills[1].dueDate).toBe(bills[1].periodStart)
   })
 
+  it('advanceDays 为 undefined/NaN（旧导入数据）：按 0 处理，不产生 NaN 到期日', () => {
+    for (const bad of [undefined, NaN] as unknown as number[]) {
+      const bills = generateRentBills(RENT, '2026-01-01', '2026-12-31', 'monthly', bad)
+      expect(bills.every(b => /^\d{4}-\d{2}-\d{2}$/.test(b.dueDate))).toBe(true)
+    }
+  })
+
   it('1 天合同：至少 1 期，金额 = 月租/30', () => {
     const bills = generateRentBills(RENT, '2026-03-01', '2026-03-01', 'monthly', 0)
     expect(bills).toHaveLength(1)

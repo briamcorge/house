@@ -768,6 +768,17 @@ export const useStore = create<AppStore>()(
           const item = state.trash.find((t) => t.id === trashId)
           if (!item) return state
           const data = item.data
+          // 已存在同 id 记录时不恢复（导入会保留本地回收站，旧备份可能把同一条又带回业务表 → 重复 id）
+          const idVal = (data as { id?: string } | undefined)?.id
+          if (idVal) {
+            const exists =
+              (item.type === 'property' && state.properties.some(x => x.id === idVal)) ||
+              (item.type === 'room' && state.rooms.some(x => x.id === idVal)) ||
+              (item.type === 'tenant' && state.tenants.some(x => x.id === idVal)) ||
+              (item.type === 'landlord_contract' && state.landlordContracts.some(x => x.id === idVal)) ||
+              (item.type === 'bill' && state.bills.some(x => x.id === idVal))
+            if (exists) return state
+          }
           // 恢复账单时校验关联实体存在（防止孤儿账单：租客/房间已被彻底删除）
           if (item.type === 'bill') {
             const b = data as Bill
