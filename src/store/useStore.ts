@@ -5,6 +5,7 @@ import { DraftBill } from '../utils/calculator'
 import { triggerCloudSave } from '../lib/cloud-sync-context'
 import { setLocalDirtyAt } from '../lib/supabase'
 import { recordLocalDeletions, recordLocalUnpay } from '../lib/deletion-receipt'
+import { findSplitRemainder, mergeSplitBack } from '../utils/payment-split'
 import { formatRoomLabel, todayLocal } from '../lib/utils'
 
 interface AppStore {
@@ -426,6 +427,35 @@ export const useStore = create<AppStore>()(
           const paidAt = settled(nextStatus)
             ? (settled(current?.status) ? current?.paidAt : new Date().toISOString())
             : undefined
+
+          // 2026-12-15：已收账单改回未收/逾期 = 撤回收款。若它来自一次部分收款拆单，
+          // 把金额并回仍未收的剩余账单，恢复成原账单；拆出来的已收记录进回收站（可恢复）。
+          // 例：20700 未付 → 付 13800 拆成「6900 未付 + 13800 已收」→ 撤回 13800 应回到 20700 未付。
+          // 只在「剩余账单仍未收」且期间能衔接时合并（见 findSplitRemainder），避免动到真实已收的钱。
+          const updated = current ? { ...current, ...bill, paidAt } : undefined
+          const unpaying = current?.status === 'paid' && (nextStatus === 'pending' || nextStatus === 'overdue')
+          const remainder = unpaying && updated ? findSplitRemainder(state.bills, updated) : undefined
+          if (updated && remainder) {
+            const merged = mergeSplitBack(updated, remainder)
+            return {
+              bills: state.bills
+                .filter((b) => b.id !== remainder.id)
+                .map((b) => (b.id === id ? merged : b)),
+              trash: [
+                ...state.trash,
+                {
+                  id: createId(),
+                  type: 'bill' as const,
+                  originalId: remainder.id,
+                  data: remainder,
+                  label: `¥${remainder.amount} ${remainder.type}`,
+                  deletedAt: todayLocal(),
+                },
+              ],
+              auditLogs: recordLog(state, 'update', 'bill', id, `撤回收款，合并回账单 ¥${merged.amount}`),
+            }
+          }
+
           return {
             bills: state.bills.map((b) =>
               b.id === id ? { ...b, ...bill, paidAt } : b
@@ -442,8 +472,10 @@ export const useStore = create<AppStore>()(
           const id = createId()
           return {
             bills: [
-              ...state.bills.map((b) => (b.id === billId ? { ...b, ...remainingPatch } : b)),
-              { ...paidBill, id, createdAt: now, paidAt: now } as Bill,
+              // 剩余账单清掉旧的拆单关联（若它本身是合并回来的）
+              ...state.bills.map((b) => (b.id === billId ? { ...b, ...remainingPatch, splitFromBillId: undefined } : b)),
+              // 已收部分记住拆自哪张剩余账单，撤回收款时据此合并回去
+              { ...paidBill, id, createdAt: now, paidAt: now, splitFromBillId: billId } as Bill,
             ],
             auditLogs: recordLog(state, 'update', 'bill', billId, `部分收款，剩余 ¥${remainingPatch.amount ?? ''}`),
           }

@@ -107,3 +107,120 @@ export function planPartialPayment(input: PartialPaymentPlanInput): PartialPayme
 
   return { remainingAmount, remainingPatch, paidBill, remainingRange }
 }
+
+// ============================================================================
+// 撤回收款：把拆出去的已收部分并回剩余账单（2026-12-15）
+// 用户场景：20700 未付 → 先付 13800 拆成「6900 未付 + 13800 已收」→ 把 13800 改回未付，
+// 应恢复成一张 20700 未付，而不是留下 6900 + 13800 两张未付。
+// ============================================================================
+
+const UNPAID_STATUS = new Set<Bill['status']>(['pending', 'overdue'])
+
+/** 描述里日期段之前的文字（如「第1期 月租」）。旧数据靠它区分不同期数，避免误合并 */
+function periodPrefix(description?: string): string | undefined {
+  if (!description) return undefined
+  const m = PERIOD_RE.exec(description)
+  if (!m || m.index === undefined) return undefined
+  const prefix = description.slice(0, m.index).trim()
+  return prefix || undefined
+}
+
+/** 两张账单是否属于同一收/付款对象（同房间租客，或同房源业主合同） */
+function sameBillScope(a: Bill, b: Bill): boolean {
+  if (a.direction !== b.direction || a.type !== b.type) return false
+  if (a.direction === 'payable') {
+    return !!a.propertyId && a.propertyId === b.propertyId &&
+      (a.landlordContractId || '') === (b.landlordContractId || '')
+  }
+  return !!a.roomId && a.roomId === b.roomId &&
+    (a.tenantId || '') === (b.tenantId || '')
+}
+
+/** 两段期间是否首尾相接（30/360 口径，含虚拟 2/29、2/30 字符日期） */
+function isAdjacentPeriod(aStart?: string, aEnd?: string, bStart?: string, bEnd?: string): boolean {
+  if (!aStart || !aEnd || !bStart || !bEnd) return false
+  return addDays360Str(aEnd, 1) === bStart || addDays360Str(bEnd, 1) === aStart
+}
+
+/** 两段期间是否相交（字符串比较即可，30/360 字符日期天然有序） */
+function isOverlappingPeriod(aStart?: string, aEnd?: string, bStart?: string, bEnd?: string): boolean {
+  if (!aStart || !aEnd || !bStart || !bEnd) return false
+  return aStart <= bEnd && bStart <= aEnd
+}
+
+/**
+ * 合并前检查期间是否说得通：
+ * - 任一方没有覆盖期（旧数据/导入账单）：允许合并；
+ * - 首尾相接或相交：允许（并集即原来的整段）；
+ * - 互不相接且中间还隔着别的已收账单（连续两次部分收款造成）：不合并，
+ *   否则并集会把中间那段的金额重复算进利润（proratedRent 按覆盖期分摊）。
+ */
+function canMergePeriods(a: Bill, b: Bill): boolean {
+  if (!a.periodStart || !a.periodEnd || !b.periodStart || !b.periodEnd) return true
+  return isAdjacentPeriod(a.periodStart, a.periodEnd, b.periodStart, b.periodEnd) ||
+    isOverlappingPeriod(a.periodStart, a.periodEnd, b.periodStart, b.periodEnd)
+}
+
+/**
+ * 撤回收款时找出这张已收账单应并回去的「剩余账单」。
+ * - 新拆单：splitFromBillId 明确指向剩余账单，只要求它仍未收（pending/overdue）；
+ *   若剩余账单后来被付清/删除，则不做合并（那笔付款是真实收入，不能跟着退回）。
+ * - 旧数据（无 splitFromBillId）：要求同房源/租客、同类型、同期间前缀、期间首尾相接，
+ *   且候选唯一才合并，避免把不同期数的独立账单误合并。
+ */
+export function findSplitRemainder(bills: Bill[], reverted: Bill): Bill | undefined {
+  if (reverted.splitFromBillId) {
+    const linked = bills.find((b) => b.id === reverted.splitFromBillId)
+    if (!linked || linked.id === reverted.id) return undefined
+    if (!UNPAID_STATUS.has(linked.status) || !sameBillScope(reverted, linked)) return undefined
+    if (!canMergePeriods(reverted, linked)) return undefined
+    return linked
+  }
+
+  const prefix = periodPrefix(reverted.description)
+  if (!prefix || !reverted.periodStart || !reverted.periodEnd) return undefined
+  const candidates = bills.filter((b) =>
+    b.id !== reverted.id &&
+    UNPAID_STATUS.has(b.status) &&
+    sameBillScope(reverted, b) &&
+    periodPrefix(b.description) === prefix &&
+    canMergePeriods(reverted, b)
+  )
+  return candidates.length === 1 ? candidates[0] : undefined
+}
+
+function minDate(a?: string, b?: string): string | undefined {
+  if (!a) return b
+  if (!b) return a
+  return a <= b ? a : b
+}
+
+function maxDate(a?: string, b?: string): string | undefined {
+  if (!a) return b
+  if (!b) return a
+  return a >= b ? a : b
+}
+
+/**
+ * 把撤回收款的已收部分并回剩余账单：金额相加、期间取并集、描述里的日期段改成并集。
+ * dueDate/status 沿用用户在编辑弹窗里填的值（恢复原账单时即原应收日）。
+ * 返回的账单不带 splitFromBillId（拆单关系已结束）。
+ */
+export function mergeSplitBack(reverted: Bill, remainder: Bill): Bill {
+  const periodStart = minDate(reverted.periodStart, remainder.periodStart)
+  const periodEnd = maxDate(reverted.periodEnd, remainder.periodEnd)
+  let description = reverted.description || remainder.description
+  if (periodStart && periodEnd && description && PERIOD_RE.test(description)) {
+    description = description.replace(PERIOD_RE, `${periodStart} ~ ${periodEnd}`)
+  }
+
+  const merged: Bill = {
+    ...reverted,
+    amount: roundMoney(reverted.amount + remainder.amount),
+    description,
+    periodStart,
+    periodEnd,
+  }
+  delete merged.splitFromBillId
+  return merged
+}

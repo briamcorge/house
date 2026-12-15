@@ -376,3 +376,154 @@ describe('押金口径统一：描述含押金的 other 账单不算收入', () 
     expect(depGroup).toBeUndefined()
   })
 })
+
+// ============================================================
+// 撤回收款：已收部分并回剩余账单（2026-12-15）
+// 用户场景：20700 未付 → 付 13800 拆成「6900 未付 + 13800 已收」→ 撤回 13800，
+// 期望恢复成一张 20700 未付，而不是留下 6900 + 13800 两张未付。
+// ============================================================
+describe('撤回收款：已收部分并回剩余账单', () => {
+  const splitPair = () => [
+    bill({
+      id: 'b-paid', amount: 400, status: 'paid', paidDate: '2026-10-24',
+      dueDate: '2026-11-01',
+      periodStart: '2026-11-01', periodEnd: '2026-11-12',
+      description: '第1期 月租 2026-11-01 ~ 2026-11-12',
+      splitFromBillId: 'b-rem',
+    } as any),
+    bill({
+      id: 'b-rem', amount: 600, status: 'pending',
+      dueDate: '2026-12-15',
+      periodStart: '2026-11-13', periodEnd: '2026-11-30',
+      description: '第1期 月租 2026-11-13 ~ 2026-11-30',
+    } as any),
+  ]
+
+  it('已收改回未收时并回剩余账单：金额、期间、描述恢复为原账单，剩余账单进回收站', () => {
+    seedStore({ bills: splitPair() })
+    const ok = useStore.getState().updateBill('b-paid', { status: 'pending', paidDate: undefined })
+    expect(ok).toBe(true)
+
+    const bills = useStore.getState().bills
+    expect(bills).toHaveLength(1)
+    const merged = bills[0]
+    expect(merged.id).toBe('b-paid')
+    expect(merged.amount).toBe(1000)
+    expect(merged.status).toBe('pending')
+    expect(merged.paidDate).toBeUndefined()
+    expect(merged.dueDate).toBe('2026-11-01')
+    expect(merged.periodStart).toBe('2026-11-01')
+    expect(merged.periodEnd).toBe('2026-11-30')
+    expect(merged.description).toBe('第1期 月租 2026-11-01 ~ 2026-11-30')
+    expect(merged.splitFromBillId).toBeUndefined()
+
+    const trash = useStore.getState().trash
+    expect(trash).toHaveLength(1)
+    expect(trash[0].originalId).toBe('b-rem')
+    expect((trash[0].data as any).amount).toBe(600)
+  })
+
+  it('部分收款后立即撤回：1000 → 400/600 → 撤回后恢复 1000 单张', () => {
+    seedStore({ bills: [bill()] })
+    const plan = planPartialPayment(baseInput())
+    useStore.getState().applyPartialPayment('b-1', plan.remainingPatch, plan.paidBill)
+
+    const paid = useStore.getState().bills.find((b: any) => b.status === 'paid')!
+    expect(paid.splitFromBillId).toBe('b-1')
+    expect(useStore.getState().bills.find((b: any) => b.id === 'b-1')!.splitFromBillId).toBeUndefined()
+
+    useStore.getState().updateBill(paid.id, { status: 'pending', paidDate: undefined })
+
+    const bills = useStore.getState().bills
+    expect(bills).toHaveLength(1)
+    expect(bills[0].amount).toBe(1000)
+    expect(bills[0].status).toBe('pending')
+    expect(bills[0].periodStart).toBe('2026-11-01')
+    expect(bills[0].periodEnd).toBe('2026-11-30')
+    expect(bills[0].description).toBe('第1期 月租 2026-11-01 ~ 2026-11-30')
+  })
+
+  it('旧数据没有拆单关联字段时，按同期间前缀 + 期间首尾相接识别并合并', () => {
+    const [paid, rem] = splitPair()
+    delete (paid as any).splitFromBillId
+    seedStore({ bills: [paid, rem] })
+
+    useStore.getState().updateBill('b-paid', { status: 'pending', paidDate: undefined })
+    const bills = useStore.getState().bills
+    expect(bills).toHaveLength(1)
+    expect(bills[0].amount).toBe(1000)
+    expect(bills[0].description).toBe('第1期 月租 2026-11-01 ~ 2026-11-30')
+  })
+
+  it('剩余账单已被付清时不做合并（真实已收的钱不能跟着退回）', () => {
+    const [paid, rem] = splitPair()
+    seedStore({ bills: [paid, { ...rem, status: 'paid' }] })
+
+    useStore.getState().updateBill('b-paid', { status: 'pending', paidDate: undefined })
+    const bills = useStore.getState().bills
+    expect(bills).toHaveLength(2)
+    expect(bills.find((b: any) => b.id === 'b-paid')!.amount).toBe(400)
+    expect(bills.find((b: any) => b.id === 'b-rem')!.amount).toBe(600)
+  })
+
+  it('两次部分收款后撤回第一笔：期间不相接则不合并，避免中间那段重复计入利润', () => {
+    seedStore({ bills: [bill()] })
+    // 第一次：收 400（11-01~11-12），剩余 600（11-13~11-30）
+    const p1 = planPartialPayment(baseInput())
+    useStore.getState().applyPartialPayment('b-1', p1.remainingPatch, p1.paidBill)
+    const paid1 = useStore.getState().bills.find((b: any) => b.status === 'paid')!
+
+    // 第二次：剩余 600 再收 200（11-13~11-20），剩余 400（11-21~11-30）
+    const rem1 = useStore.getState().bills.find((b: any) => b.id === 'b-1')!
+    const p2 = planPartialPayment({
+      bill: rem1, paidAmount: 200, paidDate: '2026-11-20', today: '2026-11-20',
+      payPeriodStart: '2026-11-13', payPeriodEnd: '2026-11-20',
+    })
+    useStore.getState().applyPartialPayment('b-1', p2.remainingPatch, p2.paidBill)
+
+    // 撤回第一笔 400：与当前剩余（11-21~11-30）中间隔着已收 200，不合并
+    useStore.getState().updateBill(paid1.id, { status: 'pending', paidDate: undefined })
+    const bills = useStore.getState().bills
+    expect(bills).toHaveLength(3)
+    expect(bills.filter((b: any) => b.status === 'paid')).toHaveLength(1)
+    expect(bills.reduce((s: number, b: any) => s + b.amount, 0)).toBe(1000)
+  })
+
+  it('旧数据两笔同为整期描述（收款覆盖整期、剩余账单保留原期间）也能识别并合并', () => {
+    const fullDesc = '第1期 月租 2026-11-01 ~ 2026-11-30'
+    const paid = bill({
+      id: 'b-paid', amount: 13800, status: 'paid', paidDate: '2026-10-24',
+      dueDate: '2026-11-01', periodStart: '2026-11-01', periodEnd: '2026-11-30',
+      description: fullDesc,
+    } as any)
+    const rem = bill({
+      id: 'b-rem', amount: 6900, status: 'pending',
+      dueDate: '2026-11-01', periodStart: '2026-11-01', periodEnd: '2026-11-30',
+      description: fullDesc,
+    } as any)
+    seedStore({ bills: [paid, rem] })
+
+    useStore.getState().updateBill('b-paid', { status: 'pending', paidDate: undefined })
+    const bills = useStore.getState().bills
+    expect(bills).toHaveLength(1)
+    expect(bills[0].amount).toBe(20700)
+    expect(bills[0].description).toBe(fullDesc)
+  })
+
+  it('孤立账单撤回收款保持原金额，不产生回收站条目', () => {
+    seedStore({ bills: [bill({ id: 'b-paid', status: 'paid', paidDate: '2026-10-24' })] })
+    useStore.getState().updateBill('b-paid', { status: 'pending', paidDate: undefined })
+    const bills = useStore.getState().bills
+    expect(bills).toHaveLength(1)
+    expect(bills[0].amount).toBe(1000)
+    expect(useStore.getState().trash).toHaveLength(0)
+  })
+
+  it('合并后的推送不被闸门误拦（撤回回执 + 回收站解释缩水）', () => {
+    seedStore({ bills: splitPair() })
+    setCloudSummary(snap7())
+
+    useStore.getState().updateBill('b-paid', { status: 'pending', paidDate: undefined })
+    expect(checkPushGate(snap7()).blocked).toBe(false)
+  })
+})

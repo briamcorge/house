@@ -83,6 +83,12 @@ export interface Bill {
   /** 账单覆盖起止日（替代从 description 正则提取），新建账单时自动填入 */
   periodStart?: string
   periodEnd?: string
+  /**
+   * 部分收款拆单关联：本账单（已收/已付部分）由哪张「剩余账单」拆出。
+   * 撤回收款时据此把金额并回剩余账单，恢复成原账单（2026-12-15）。
+   * 旧数据的拆单没有该字段，合并时按期间/描述保守识别。
+   */
+  splitFromBillId?: string
 }
 
 export interface LandlordContract {
