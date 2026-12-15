@@ -114,6 +114,40 @@ describe('planPartialPayment', () => {
     expect(plan.remainingPatch.amount).toBe(600)
   })
 
+  it('业主房租（payable）同样支持剩余应付日期，并按日期重算状态', () => {
+    const payable = bill({
+      direction: 'payable',
+      roomId: undefined,
+      tenantId: undefined,
+      landlordContractId: 'lc-1',
+    })
+
+    const future = planPartialPayment(baseInput({
+      bill: payable,
+      payPeriodStart: undefined,
+      payPeriodEnd: undefined,
+      remainingDueDate: '2026-12-15',
+    }))
+    expect(future.remainingPatch).toMatchObject({
+      amount: 600,
+      dueDate: '2026-12-15',
+      status: 'pending',
+    })
+    expect(future.paidBill).toMatchObject({
+      amount: 400,
+      status: 'paid',
+      direction: 'payable',
+      landlordContractId: 'lc-1',
+    })
+
+    const past = planPartialPayment(baseInput({
+      bill: payable,
+      remainingDueDate: '2026-10-01',
+    }))
+    expect(past.remainingPatch.status).toBe('overdue')
+    expect(past.remainingPatch.dueDate).toBe('2026-10-01')
+  })
+
   it('原账单没有期间时不生成剩余期间，但金额和 dueDate 仍生效', () => {
     const noPeriod = bill({
       periodStart: undefined,
@@ -268,6 +302,36 @@ describe('applyPartialPayment：一次 set 完成两笔写入（2026-11-28 审�
     } finally {
       vi.stubGlobal('navigator', realNav)
     }
+  })
+
+  it('业主房租部分付款：剩余额按新应付日判断，新增已付账单保持 payable', () => {
+    const payable = bill({
+      direction: 'payable',
+      roomId: undefined,
+      tenantId: undefined,
+      landlordContractId: 'lc-1',
+    })
+    seedStore({ bills: [payable] })
+    const plan = planPartialPayment({
+      bill: payable, paidAmount: 400, paidDate: '2026-11-10', today: '2026-11-10',
+      remainingDueDate: '2026-12-15',
+    })
+    const ok = useStore.getState().applyPartialPayment('b-1', plan.remainingPatch, plan.paidBill)
+    expect(ok).toBe(true)
+    const bills = useStore.getState().bills
+    expect(bills).toHaveLength(2)
+
+    const remaining = bills.find((b: any) => b.id === 'b-1')!
+    expect(remaining.amount).toBe(600)
+    expect(remaining.status).toBe('pending')
+    expect(remaining.dueDate).toBe('2026-12-15')
+    expect(remaining.direction).toBe('payable')
+
+    const paid = bills.find((b: any) => b.id !== 'b-1')!
+    expect(paid.amount).toBe(400)
+    expect(paid.status).toBe('paid')
+    expect(paid.direction).toBe('payable')
+    expect(paid.landlordContractId).toBe('lc-1')
   })
 })
 describe('部分收款：期间止于虚拟 2/30 时，剩余期从 3/01 开始', () => {

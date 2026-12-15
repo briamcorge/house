@@ -45,9 +45,10 @@ export default function Bills() {
   const [copiedBillId, setCopiedBillId] = useState<string | null>(null)
 
   const payAmountNumber = payAmount !== '' ? parseFloat(payAmount) : NaN
+  // 房租部分收款/付款都支持设置「剩余房租应缴/应付日期」：
+  // 租客侧（receivable）用来约定剩余欠租的期限，业主侧（payable）用来约定剩余待付租金的期限
   const isPartialRentPayment = !!payConfirmBill
     && payConfirmBill.type === 'rent'
-    && payConfirmBill.direction === 'receivable'
     && Number.isFinite(payAmountNumber)
     && payAmountNumber > 0
     && payAmountNumber < payConfirmBill.amount
@@ -741,7 +742,7 @@ export default function Bills() {
 
               {isPartialRentPayment && (
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">剩余房租应缴日期</label>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">{payConfirmBill.direction === 'receivable' ? '剩余房租应缴日期' : '剩余房租应付日期'}</label>
                   <WheelDatePicker
                     value={payRemainingDueDate}
                     onChange={(v) => setPayRemainingDueDate(v)}
@@ -780,7 +781,7 @@ export default function Bills() {
                       today: todayLocal(),
                       payPeriodStart: payPeriodStart || undefined,
                       payPeriodEnd: payPeriodEnd || undefined,
-                      remainingDueDate: payConfirmBill.type === 'rent' && payConfirmBill.direction === 'receivable'
+                      remainingDueDate: payConfirmBill.type === 'rent'
                         ? (payRemainingDueDate || payConfirmBill.dueDate)
                         : undefined,
                     })

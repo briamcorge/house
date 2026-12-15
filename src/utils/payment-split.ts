@@ -11,7 +11,7 @@ export interface PartialPaymentPlanInput {
   today: string
   payPeriodStart?: string
   payPeriodEnd?: string
-  /** 仅房租应收传入；其他账单留空，保持原有 dueDate/status 不变 */
+  /** 仅房租传入（应收租客 / 应付业主都支持）；其他账单留空，保持原有 dueDate/status 不变 */
   remainingDueDate?: string
 }
 
