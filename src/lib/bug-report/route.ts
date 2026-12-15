@@ -19,7 +19,7 @@ export function normalizeRoute(raw: string | null | undefined): string {
 }
 
 export function getCurrentRoute(): string {
-  if (typeof window === 'undefined') return '/'
+  if (typeof window === 'undefined' || !window.location) return '/'
   const hash = window.location.hash
   if (hash) return normalizeRoute(hash)
   return normalizeRoute(window.location.pathname)

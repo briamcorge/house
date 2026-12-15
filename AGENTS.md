@@ -1,6 +1,6 @@
 # 房屋管理系统
 
-最后更新: 2026-12-09（切回前台不再跳首页 / APK 冷启动恢复上次页面）
+最后更新: 2026-12-15（操作日志记录点击/页面；冷启动不再误跳首页）
 
 ## 凭据 & API（非常重要，切勿丢失）
 
@@ -142,7 +142,8 @@ ProfitRecord / TrashItem
 - **交互反馈（2026-11-24）**: 收款/付款成功调 `vibratePaymentSuccess()`（`src/lib/haptics.ts`，Capacitor Haptics，仅原生 App；网页/电脑静默）。过场动画：页面由 `App.tsx` 的 `AppRoutes` 淡入上移；弹窗遮罩加 `anim-overlay` 类即自动获得遮罩淡入 + 面板上滑（样式集中在 `src/index.css`，系统「减少动态效果」下自动关闭）。**`anim-overlay` 同时是全局滚动锁的识别标记**（`src/lib/scroll-lock.ts`）：弹窗存在时自动锁住背景滚动，新增弹窗请沿用该 className 约定
 - **利润提取「一键复制」格式（2026-11-24 用户定稿）**: 首行仅周期（不含地址），明细行后附汇总 `租客收入：X -业主支出：Y = Z`（无 ¥ 符号，支出写正数，负号在「业主支出」前）。手机界面显示不变（界面仍有三项汇总，属有意设计）
 - 中文 UI, 日期格式 YYYY-MM-DD
-- **页面恢复（2026-12-09，改这段前先读）**: 切后台再回来**不跳首页**，APK 冷启动会恢复到上次所在页面。两条机制各自对应一个原因：① auth-js 在切回前台时会重发 `SIGNED_IN`（supabase/auth-js#579，官方明确不建议当作「刚登录」），所以登录初始化只在冷启动/真登录跑（`src/lib/app-lifecycle.ts` 的 `isSessionResume`）；② Android 回收进程后 WebView 重载会丢 hash，故路由存 `localStorage['property-manager-last-route']`（仅原生平台），由 `main.tsx` 在 `HashRouter` 首帧前写回。⚠️ `LoginRedirect` 仍只在「`authReady` 已为 true」时跳首页——**别把跳首页挪回冷启动**，否则会立刻覆盖恢复的页面。有意取舍：`location.state`（筛选/选中态）与弹窗状态不恢复；记录已删时停在「房源/房间不存在」文案
+- **页面恢复（2026-12-09，改这段前先读）**: 切后台再回来**不跳首页**，APK 冷启动会恢复到上次所在页面。两条机制各自对应一个原因：① auth-js 在切回前台时会重发 `SIGNED_IN`（supabase/auth-js#579，官方明确不建议当作「刚登录」），所以登录初始化只在冷启动/真登录跑（`src/lib/app-lifecycle.ts` 的 `isSessionResume`）；② Android 回收进程后 WebView 重载会丢 hash，故路由存 `localStorage['property-manager-last-route']`（仅原生平台），由 `main.tsx` 在 `HashRouter` 首帧前写回。⚠️ `LoginRedirect` 仍只在「`authReady` 已为 true」时跳首页——**别把跳首页挪回冷启动**，否则会立刻覆盖恢复的页面。⚠️ 2026-12-15 补：冷启动带会话时 `INITIAL_SESSION` 会带 user，紧随其后的 `SIGNED_IN` 在 `authReady`/`prevUserRef` 就绪前到达，会被误判成真登录 → 跳首页。`AuthProvider` 现提供 `hadSessionAtStart`（登出重置）参与判断，改这段时别删。有意取舍：`location.state`（筛选/选中态）与弹窗状态不恢复；记录已删时停在「房源/房间不存在」文案
+- **操作日志（2026-12-15）**: 更多 → 操作日志（`src/pages/OperationLog.tsx`）合并两类记录：① 数据变更（store 的 `auditLogs`，新增 `page` 字段，最近 200 条）；② 点击/页面（`src/components/OperationLogger.tsx` → `src/lib/operation-log.ts`，独立 localStorage 最多 400 条）。点击只记录可交互元素（button/a/role=button/tab/switch/label/select/checkbox/radio），页面切换记录路由地名；**纯本机、不参与云同步**。诊断包的「操作日志」章节读取同一份合并结果，并在 `collector.ts` 用租客姓名/房源地址/业主姓名做业务字段脱敏；新增页面若不想被记录，在根节点加 `data-op-ignore`
 - 30/360 算法: 每月=30天, 每年=360天
 - 删除先进回收站（⚠️ 回收站**不**进 Excel 备份，属有意设计）
 - ⚠️ **不要写成"数据在 localStorage"**：现在是**云端为唯一权威、本地仅缓存**（见上方产品铁律）。换设备/重装只需登录即恢复，**不需要**导出 Excel 再导入（Excel 仅作离线备份）

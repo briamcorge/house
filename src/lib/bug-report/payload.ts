@@ -88,6 +88,12 @@ export function buildBugReport(input: BugReportInput, env: BugReportEnv): BugRep
       action: redactText(entry.action, 80),
       entity: entry.entity ? redactText(entry.entity, 64) : undefined,
     })),
+    operations: (env.operations ?? []).slice(0, 60).map((entry) => ({
+      at: redactText(entry.at, 40),
+      kind: entry.kind,
+      page: redactText(entry.page, 40),
+      text: redactText(entry.text, 240),
+    })),
     syncLog: input.includeSyncLog === false
       ? []
       : env.syncLog.slice(-50).map((entry) => ({

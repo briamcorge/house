@@ -67,6 +67,20 @@ describe('buildBugReport', () => {
     expect(payload.context.counts.negative).toBeUndefined()
   })
 
+  it('操作日志进入诊断包并脱敏', () => {
+    const payload = buildBugReport({}, env({
+      operations: [
+        { at: '2026-10-24T09:59:30.000Z', kind: 'click', page: '账单', text: '点击「确认收款」' },
+        { at: '2026-10-24T09:59:40.000Z', kind: 'data', page: '账单', text: '修改 · 账单 · 联系 test@example.com / 13800138000' },
+      ],
+    }))
+    expect(payload.context.operations).toHaveLength(2)
+    expect(payload.context.operations[0].kind).toBe('click')
+    expect(payload.context.operations[1].page).toBe('账单')
+    expect(payload.context.operations[1].text).not.toContain('test@example.com')
+    expect(payload.context.operations[1].text).not.toContain('13800138000')
+  })
+
   it('用户填写的预期/实际会脱敏；空值不写入字段', () => {
     const payload = buildBugReport({
       expected: '应该显示 100',

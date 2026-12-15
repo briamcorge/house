@@ -7,6 +7,7 @@ import { setLocalDirtyAt } from '../lib/supabase'
 import { recordLocalDeletions, recordLocalUnpay } from '../lib/deletion-receipt'
 import { findSplitRemainder, mergeSplitBack } from '../utils/payment-split'
 import { formatRoomLabel, todayLocal } from '../lib/utils'
+import { getCurrentRoute } from '../lib/bug-report/route'
 
 interface AppStore {
   properties: Property[]
@@ -155,7 +156,18 @@ export const useStore = create<AppStore>()(
       // 操作日志辅助
       const recordLog = (state: AppStore, action: AuditLogEntry['action'], entity: string, entityId?: string, details?: string): AuditLogEntry[] => {
         // 只保留最近 200 条：auditLogs 会随每次保存写进 localStorage，无限增长会顶到配额上限
-        return [...state.auditLogs, { id: createId(), timestamp: new Date().toISOString(), action, entity, entityId: entityId || '', details: details || '', createdAt: new Date().toISOString() }].slice(-200)
+        const now = new Date().toISOString()
+        return [...state.auditLogs, {
+          id: createId(),
+          timestamp: now,
+          action,
+          entity,
+          entityId: entityId || '',
+          details: details || '',
+          // 记下“在哪个页面改的”，便于排查“我明明在房间页操作，日志却是账单”之类的问题
+          page: getCurrentRoute(),
+          createdAt: now,
+        }].slice(-200)
       }
 
       return {

@@ -1,12 +1,14 @@
 import { APP_VERSION } from '../../version'
 import { useStore } from '../../store/useStore'
 import { getLastSyncOkAt, getSyncLog } from '../sync-log'
+import { buildOperationFeed, feedItemText, getOperations, pageLabel } from '../operation-log'
 import { getBugActions } from './actions'
 import { buildBugReport } from './payload'
 import { enqueueBugReport } from './queue'
 import { getCurrentRoute } from './route'
 import type {
   BugErrorInfo,
+  BugOperationEntry,
   BugPlatform,
   BugReportEnv,
   BugReportInput,
@@ -57,6 +59,51 @@ function getCounts(): Record<string, number> {
   }
 }
 
+/**
+ * 数据变更的 details 里可能带租客姓名/房源地址（如「租客 张三」）。
+ * 诊断包要发给开发者，发送前在本机先替换掉；正则脱敏处理不了这些中文业务字段。
+ */
+function scrubBusinessNames(text: string): string {
+  try {
+    const state = useStore.getState()
+    const replacements: Array<[string, string]> = []
+    for (const tenant of state.tenants) {
+      if (tenant.name && tenant.name.length >= 2) replacements.push([tenant.name, '[姓名]'])
+    }
+    for (const property of state.properties) {
+      if (property.address && property.address.length >= 2) replacements.push([property.address, '[地址]'])
+    }
+    for (const contract of state.landlordContracts) {
+      if (contract.landlordName && contract.landlordName.length >= 2) replacements.push([contract.landlordName, '[业主]'])
+    }
+    // 长串优先，避免「张三丰」先被「张三」截断
+    replacements.sort((a, b) => b[0].length - a[0].length)
+    let out = text
+    for (const [value, mask] of replacements) {
+      if (out.includes(value)) out = out.split(value).join(mask)
+    }
+    return out
+  } catch {
+    return text
+  }
+}
+
+function getRecentOperations(): BugOperationEntry[] {
+  try {
+    const state = useStore.getState()
+    return buildOperationFeed(state.auditLogs || [], getOperations())
+      .slice(0, 60)
+      .map((item) => ({
+        at: item.at,
+        kind: item.kind,
+        page: pageLabel(item.page),
+        text: scrubBusinessNames(feedItemText(item)),
+      }))
+  } catch {
+    return []
+  }
+}
+
 function createEnv(): BugReportEnv {
   const nav = typeof navigator !== 'undefined' ? navigator : undefined
   return {
@@ -70,6 +117,7 @@ function createEnv(): BugReportEnv {
     lastSyncOkAt: getLastSyncOkAt(),
     counts: getCounts(),
     actions: getBugActions(),
+    operations: getRecentOperations(),
     syncLog: getSyncLog(),
   }
 }

@@ -1,10 +1,9 @@
 import { useStore, getCloudSyncBrokenAt } from '../store/useStore'
-import { Settings, Database, Trash2, UserPlus, Calendar, FileSpreadsheet, Cloud, Users, DollarSign, X, LogOut, LogIn, Shield, TrendingUp, TrendingDown, CheckCircle, Clock, AlertTriangle, History, Bug, ChevronDown, ChevronRight, Info, Copy, Check, FileText, KeyRound, CheckCircle2, Eye, EyeOff, Loader2 } from 'lucide-react'
+import { Settings, Database, Trash2, UserPlus, Calendar, FileSpreadsheet, Cloud, Users, DollarSign, X, LogOut, LogIn, Shield, TrendingUp, TrendingDown, CheckCircle, Clock, AlertTriangle, History, Activity, ChevronDown, ChevronRight, Info, Copy, Check, FileText, KeyRound, CheckCircle2, Eye, EyeOff, Loader2 } from 'lucide-react'
 import { useRef, useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import ConfirmModal from '../components/ConfirmModal'
 import AlertModal from '../components/AlertModal'
-import BugReportModal from '../components/BugReportModal'
 import WheelDatePicker from '../components/WheelDatePicker'
 import * as XLSX from 'xlsx'
 import { APP_VERSION } from '../version'
@@ -82,16 +81,17 @@ const menuItems: MenuItem[] = [
     color: 'purple'
   },
   {
+    icon: Activity,
+    label: '操作日志',
+    description: '点击、页面和数据变更记录',
+    color: 'gray',
+    path: '/logs'
+  },
+  {
     icon: History,
     label: '诊断日志',
     description: '查看登出/登录记录',
     color: 'gray'
-  },
-  {
-    icon: Bug,
-    label: '报 bug / 反馈',
-    description: '生成诊断包，复制给开发者',
-    color: 'orange'
   },
   {
     icon: Settings,
@@ -115,7 +115,6 @@ export default function More() {
   const [showAbout, setShowAbout] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [showDiag, setShowDiag] = useState(false)
-  const [showBugReport, setShowBugReport] = useState(false)
   const [diagList, setDiagList] = useState<AuthDiagEntry[]>(() => getAuthDiag())
   const [diagCopied, setDiagCopied] = useState(false)
   const [showDepositList, setShowDepositList] = useState(false)
@@ -882,13 +881,11 @@ const [showPropPickerForProfit, setShowPropPickerForProfit] = useState(false)
               const isProfit = item.label === '利润提取'
               const isSettings = item.label === '设置'
               const isDiag = item.label === '诊断日志'
-              const isBugReport = item.label === '报 bug / 反馈'
               
               return (
                 <div key={index}>
                 <button
                   type="button"
-                  data-bug-action={isBugReport ? 'more.report-bug' : undefined}
                   onClick={(e) => {
                     e.preventDefault()
                     e.stopPropagation()
@@ -898,7 +895,6 @@ const [showPropPickerForProfit, setShowPropPickerForProfit] = useState(false)
                     else if (isSettings) setShowSettings(!showSettings)
                     else if (isAbout) setShowAbout(!showAbout)
                     else if (isDiag) { setDiagList(getAuthDiag()); setShowDiag(!showDiag) }
-                    else if (isBugReport) setShowBugReport(true)
                     else setAlertState({ title: '提示', message: `${item.label}功能开发中...`, variant: 'info' })
                   }}
                   className={`w-full bg-white rounded-2xl shadow-sm border border-gray-100 p-4 flex items-center gap-4 hover:shadow-md transition-shadow cursor-pointer ${isBackup && showBackup || isProfit && showProfitForm || isAbout && showAbout || isSettings && showSettings || isDiag && showDiag ? 'rounded-b-none border-b-0' : ''}`}
@@ -1636,8 +1632,6 @@ const [showPropPickerForProfit, setShowPropPickerForProfit] = useState(false)
           </div>
         </div>
       )}
-
-      <BugReportModal isOpen={showBugReport} onClose={() => setShowBugReport(false)} />
 
       <ConfirmModal
         isOpen={confirmAction !== null}

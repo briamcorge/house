@@ -60,6 +60,21 @@ export function formatBugReportMarkdown(payload: BugReportPayload): string {
     }
   }
   lines.push('')
+  lines.push(`## 操作日志（点击 / 页面 / 数据变更，共 ${payload.context.operations.length} 条）`)
+  if (payload.context.operations.length === 0) {
+    lines.push('（暂无记录）')
+  } else {
+    const kindLabels: Record<string, string> = {
+      click: '点击',
+      navigate: '页面',
+      data: '数据',
+      auth: '登录',
+    }
+    for (const operation of payload.context.operations) {
+      lines.push(`- ${operation.at} · [${kindLabels[operation.kind] || operation.kind}] ${operation.page} · ${operation.text}`)
+    }
+  }
+  lines.push('')
   lines.push(`## 同步日志（${payload.context.syncLog.length} 条）`)
   if (payload.context.syncLog.length === 0) {
     lines.push('（未附带或暂无记录）')
@@ -125,8 +140,12 @@ export async function downloadTextFile(
       const base64 = btoa(binary)
       await Filesystem.writeFile({ path: name, data: base64, directory: Directory.Cache })
       const { uri } = await Filesystem.getUri({ path: name, directory: Directory.Cache })
-      await Share.share({ title: name, text: 'House bug 诊断包', url: uri })
-      await Filesystem.deleteFile({ path: name, directory: Directory.Cache }).catch(() => {})
+      // 用 files 而不是 url：Android 端 files 会走 EXTRA_STREAM，微信才能作为文件接收
+      await Share.share({ title: name, files: [uri], dialogTitle: '分享诊断包' })
+      // 微信可能稍后才读取文件，延迟清理缓存；清理失败交给系统缓存回收
+      setTimeout(() => {
+        Filesystem.deleteFile({ path: name, directory: Directory.Cache }).catch(() => {})
+      }, 10 * 60 * 1000)
       return true
     } catch (error) {
       console.warn('[bug-report] 原生分享失败，降级到浏览器下载:', error)

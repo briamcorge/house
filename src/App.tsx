@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { HashRouter as Router, Routes, Route, useLocation, useNavigate } from "react-router-dom";
 import { Capacitor } from "@capacitor/core";
 import { LAST_ROUTE_KEY, isSessionResume } from "./lib/app-lifecycle";
+import { getCurrentRoute } from "./lib/bug-report/route";
 import { AlertTriangle, X, Lock, Loader2, Eye, EyeOff, CheckCircle2 } from "lucide-react";
 import { useAuth } from "./lib/auth-context";
 import { useStore, setCloudSyncBroken } from "./store/useStore";
@@ -21,8 +22,10 @@ import Contracts from "./pages/Contracts";
 import Trash from "./pages/Trash";
 import Statistics from "./pages/Statistics";
 import Admin from "./pages/Admin";
+import OperationLog from "./pages/OperationLog";
 import BottomNav from "./components/BottomNav";
 import ErrorBoundary from "./components/ErrorBoundary";
+import OperationLogger from "./components/OperationLogger";
 import AuthModal from "./components/AuthModal";
 import ConfirmModal from "./components/ConfirmModal";
 import LoginPage from "./pages/LoginPage";
@@ -50,6 +53,7 @@ function AppRoutes() {
         <Route path="/contracts" element={<Contracts />} />
         <Route path="/trash" element={<Trash />} />
         <Route path="/statistics" element={<Statistics />} />
+        <Route path="/logs" element={<OperationLog />} />
         <Route path="/admin" element={<Admin />} />
       </Routes>
     </div>
@@ -234,7 +238,7 @@ function LoginRedirect({ triggered }: { triggered: boolean }) {
 }
 
 export default function App() {
-  const { user: currentUser, ready: authReady, lastEvent } = useAuth()
+  const { user: currentUser, ready: authReady, lastEvent, hadSessionAtStart } = useAuth()
   const { status: syncStatus, lastError: syncError, gateBlocked, clearGateBlocked } = useCloudSync()
   // 闸门逃生口（2026-10-10）：以云端为准——放弃本机未上传改动，整页重载让云端覆盖本地。
   // 动机：闸门是硬拦（不自动重试），没有出口时，万一规则对了但用户想立刻恢复，
@@ -443,7 +447,7 @@ export default function App() {
     }
 
     // 回前台恢复会话不算登录：登录初始化只在冷启动 / 真正登录时跑（否则会跳首页 + 白跑约 10 个请求）
-    if (lastEvent === 'SIGNED_IN' && currentUser && !isSessionResume(lastEvent, authReady, prevUserRef.current !== null)) {
+    if (lastEvent === 'SIGNED_IN' && currentUser && !isSessionResume(lastEvent, authReady, prevUserRef.current !== null || hadSessionAtStart)) {
       setShowAuth(false)
 
       // 停用检查：登录成功但账号已被停用 → 立即登出并提示
@@ -556,7 +560,7 @@ export default function App() {
       }
       // 本地无数据时，CloudSyncProvider 会自动从云端加载
       // 操作日志
-      useStore.setState((s) => ({ auditLogs: [...s.auditLogs, { id: Date.now().toString(), timestamp: new Date().toISOString(), action: 'create', entity: 'auth', details: `${currentUser.email} 登录`, createdAt: new Date().toISOString() }] }))
+      useStore.setState((s) => ({ auditLogs: [...s.auditLogs, { id: Date.now().toString(), timestamp: new Date().toISOString(), action: 'create', entity: 'auth', details: `${currentUser.email} 登录`, page: getCurrentRoute(), createdAt: new Date().toISOString() }] }))
     }
 
     if (lastEvent === 'PASSWORD_RECOVERY') {
@@ -567,7 +571,7 @@ export default function App() {
       // 诊断日志：记录登出事件（含被动登出/库级会话失效），配合触发点记录可还原完整链条
       pushAuthDiag({ reason: 'SIGNED_OUT 事件', detail: currentUser?.email || '未知用户' })
       // 操作日志（退出前记录）
-      useStore.setState((s) => ({ auditLogs: [...s.auditLogs, { id: Date.now().toString(), timestamp: new Date().toISOString(), action: 'delete', entity: 'auth', details: `${currentUser?.email || ''} 退出`, createdAt: new Date().toISOString() }] }))
+      useStore.setState((s) => ({ auditLogs: [...s.auditLogs, { id: Date.now().toString(), timestamp: new Date().toISOString(), action: 'delete', entity: 'auth', details: `${currentUser?.email || ''} 退出`, page: getCurrentRoute(), createdAt: new Date().toISOString() }] }))
       // 注意：不清空本地业务数据（云端为准：重登后云端覆盖），
       // 也不删除 tab_active——删除它会导致下次冷启动被误判为
       // "新浏览器会话"而再次被踢（互踢循环放大器，已移除）。
@@ -804,6 +808,7 @@ export default function App() {
       ) : (
         <ErrorBoundary>
           <div className="min-h-screen">
+            <OperationLogger />
             <LoginRedirect triggered={justLoggedIn} />
             <StorageWarning />
             {/* 在线强制：断网横幅（优先）/ 同步失败横幅 */}

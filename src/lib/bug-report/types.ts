@@ -31,6 +31,15 @@ export interface BugSyncLogEntry {
   detail?: string
 }
 
+export interface BugOperationEntry {
+  at: string
+  kind: 'click' | 'navigate' | 'data' | 'auth'
+  /** 页面名（如「账单」），不是原始路由 */
+  page: string
+  /** 已在本机做过业务字段脱敏 */
+  text: string
+}
+
 export interface BugReportInput {
   title?: string
   message?: string
@@ -54,6 +63,7 @@ export interface BugReportContext {
   lastSyncOkAt: string | null
   counts: Record<string, number>
   actions: BugActionEntry[]
+  operations: BugOperationEntry[]
   syncLog: BugSyncLogEntry[]
 }
 
@@ -85,6 +95,7 @@ export interface BugReportEnv {
   lastSyncOkAt: string | null
   counts: Record<string, number>
   actions: BugActionEntry[]
+  operations?: BugOperationEntry[]
   syncLog: BugSyncLogEntry[]
   /** 测试用；生产不传，由 buildBugReport 生成 */
   id?: string

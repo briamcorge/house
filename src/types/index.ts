@@ -154,5 +154,7 @@ export interface AuditLogEntry {
   entity: string
   entityId?: string
   details: string
+  /** 发生变更时所在页面（路由形状，带 id），旧记录可能没有 */
+  page?: string
   createdAt: string
 }
