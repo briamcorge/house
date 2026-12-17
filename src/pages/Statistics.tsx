@@ -333,7 +333,7 @@ export default function Statistics() {
         isOpen={showAvailableHelp}
         onClose={() => setShowAvailableHelp(false)}
         title="可出租天数"
-        message={'从业主起租日起至今日，该房间可出租的总天数。\n\n空置率 = 空置天数 ÷ 可出租天数'}
+        message={'按 30/360 日历计算（每月 30 天、每年 360 天）。\n可出租天数：从业主起租日起至当年年末（当年截止今天；往年截至 12-30）该房间可出租的总天数。\n\n空置率 = 空置天数 ÷ 可出租天数'}
       />
 
       {/* 房源选择弹窗 */}

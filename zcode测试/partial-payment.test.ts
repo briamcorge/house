@@ -399,7 +399,7 @@ describe('撤回收款：已收部分并回剩余账单', () => {
     } as any),
   ]
 
-  it('已收改回未收时并回剩余账单：金额、期间、描述恢复为原账单，剩余账单进回收站', () => {
+  it('已收改回未收时并回剩余账单：金额、期间、描述恢复为原账单，已收账单进回收站', () => {
     seedStore({ bills: splitPair() })
     const ok = useStore.getState().updateBill('b-paid', { status: 'pending', paidDate: undefined })
     expect(ok).toBe(true)
@@ -407,7 +407,7 @@ describe('撤回收款：已收部分并回剩余账单', () => {
     const bills = useStore.getState().bills
     expect(bills).toHaveLength(1)
     const merged = bills[0]
-    expect(merged.id).toBe('b-paid')
+    expect(merged.id).toBe('b-rem')
     expect(merged.amount).toBe(1000)
     expect(merged.status).toBe('pending')
     expect(merged.paidDate).toBeUndefined()
@@ -419,8 +419,8 @@ describe('撤回收款：已收部分并回剩余账单', () => {
 
     const trash = useStore.getState().trash
     expect(trash).toHaveLength(1)
-    expect(trash[0].originalId).toBe('b-rem')
-    expect((trash[0].data as any).amount).toBe(600)
+    expect(trash[0].originalId).toBe('b-paid')
+    expect((trash[0].data as any).amount).toBe(400)
   })
 
   it('部分收款后立即撤回：1000 → 400/600 → 撤回后恢复 1000 单张', () => {
@@ -525,5 +525,51 @@ describe('撤回收款：已收部分并回剩余账单', () => {
 
     useStore.getState().updateBill('b-paid', { status: 'pending', paidDate: undefined })
     expect(checkPushGate(snap7()).blocked).toBe(false)
+  })
+
+  it('合并后从回收站恢复已收账单会被期间重叠拦截，不产生重复计费', () => {
+    const room = { id: 'room-1', propertyId: 'p-1', label: 'A', roomType: '', status: 'occupied', createdAt: '2026-01-01T00:00:00.000Z' }
+    const tenant = {
+      id: 't-1', displayId: 'ZL-0001', name: '张三', roomId: 'room-1',
+      contractStart: '2026-01-01', contractEnd: '2026-12-31', monthlyRent: 1000,
+      paymentMethod: 'monthly', advanceDays: 0, status: 'active', createdAt: '2026-01-01T00:00:00.000Z',
+    }
+    seedStore({ rooms: [room], tenants: [tenant], bills: splitPair() })
+
+    useStore.getState().updateBill('b-paid', { status: 'pending', paidDate: undefined })
+    const trashItem = useStore.getState().trash[0]
+    useStore.getState().restoreFromTrash(trashItem.id)
+
+    const s = useStore.getState()
+    expect(s.bills).toHaveLength(1)
+    expect(s.bills[0].id).toBe('b-rem')
+    expect(s.trash).toHaveLength(1)
+  })
+
+  it('旧版合并遗留在回收站的剩余账单，恢复时同样因期间重叠被拦', () => {
+    const room = { id: 'room-1', propertyId: 'p-1', label: 'A', roomType: '', status: 'occupied', createdAt: '2026-01-01T00:00:00.000Z' }
+    const tenant = {
+      id: 't-1', displayId: 'ZL-0001', name: '张三', roomId: 'room-1',
+      contractStart: '2026-01-01', contractEnd: '2026-12-31', monthlyRent: 1000,
+      paymentMethod: 'monthly', advanceDays: 0, status: 'active', createdAt: '2026-01-01T00:00:00.000Z',
+    }
+    const merged = bill({
+      id: 'b-paid', amount: 1000, status: 'pending',
+      dueDate: '2026-11-01', periodStart: '2026-11-01', periodEnd: '2026-11-30',
+      description: '第1期 月租 2026-11-01 ~ 2026-11-30',
+    })
+    const oldRemainder = bill({
+      id: 'b-rem', amount: 600, status: 'pending',
+      dueDate: '2026-12-15', periodStart: '2026-11-13', periodEnd: '2026-11-30',
+      description: '第1期 月租 2026-11-13 ~ 2026-11-30',
+    })
+    seedStore({
+      rooms: [room], tenants: [tenant], bills: [merged],
+      trash: [{ id: 'trash-rem', type: 'bill', originalId: 'b-rem', data: oldRemainder, label: '¥600 rent', deletedAt: '2026-12-15' }],
+    })
+
+    useStore.getState().restoreFromTrash('trash-rem')
+    expect(useStore.getState().bills).toHaveLength(1)
+    expect(useStore.getState().trash).toHaveLength(1)
   })
 })

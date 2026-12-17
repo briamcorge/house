@@ -55,13 +55,18 @@ export function buildBillBaseData({
   return {
     propertyId: direction === 'payable' ? propertyId : preservedReceivablePropertyId,
     roomId: direction === 'receivable' ? (roomId || undefined) : undefined,
-    tenantId: tenantId || undefined,
+    tenantId: direction === 'receivable' ? (tenantId || undefined) : undefined,
     amount,
     type,
     status,
     direction,
     dueDate,
-    paidDate: status === 'paid' ? (paidDate || dueDate) : undefined,
+    // 编辑已退还账单时界面不显示实际日期输入，保留原 paidDate，避免保存时被清空
+    paidDate: status === 'paid'
+      ? (paidDate || dueDate)
+      : status === 'refunded'
+        ? (paidDate || editingBill?.paidDate)
+        : undefined,
     // 「实收金额」输入已于 2026-11-29 移除（部分收款统一走收款弹窗拆单）。
     // 这里保留历史值，避免编辑一张导入过的账单时把已有的实收金额抹掉。
     paidAmount: editingBill?.paidAmount,

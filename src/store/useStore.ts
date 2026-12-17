@@ -5,7 +5,7 @@ import { DraftBill } from '../utils/calculator'
 import { triggerCloudSave } from '../lib/cloud-sync-context'
 import { setLocalDirtyAt } from '../lib/supabase'
 import { recordLocalDeletions, recordLocalUnpay } from '../lib/deletion-receipt'
-import { findSplitRemainder, mergeSplitBack } from '../utils/payment-split'
+import { findSplitRemainder, mergeSplitBack, findOverlappingActiveBill } from '../utils/payment-split'
 import { formatRoomLabel, todayLocal } from '../lib/utils'
 import { getCurrentRoute } from '../lib/bug-report/route'
 import { LANDLORD_PENALTY_DESC, resolveLegacyPenaltyContractId } from '../utils/landlord-contract'
@@ -78,7 +78,8 @@ function nextDisplayId(state: AppStore, prefix: 'DL' | 'ZL'): string {
   const trashType: TrashType = prefix === 'DL' ? 'landlord_contract' : 'tenant'
   const regex = new RegExp(`^${prefix}-(\\d+)$`)
   let maxNum = 0
-  const scan = (displayId: string) => {
+  const scan = (displayId: unknown) => {
+    if (typeof displayId !== 'string') return
     const match = displayId.match(regex)
     if (match) {
       const num = parseInt(match[1], 10)
@@ -220,9 +221,10 @@ export const useStore = create<AppStore>()(
           state.tenants.filter((t) => roomIds.includes(t.roomId)).forEach((t) => trashItems.push({ id: createId(), type: 'tenant', originalId: t.id, data: t, label: t.name, deletedAt: todayLocal() }))
           state.landlordContracts.filter((c) => c.propertyId === id).forEach((c) => trashItems.push({ id: createId(), type: 'landlord_contract', originalId: c.id, data: c, label: `代理合同 ${c.displayId}`, deletedAt: todayLocal() }))
           const billBelongsTo = (b: Bill) => b.propertyId === id || (b.roomId && roomIds.includes(b.roomId))
+          const keepBill = (b: Bill) => b.status === 'paid' || b.status === 'refunded'
           if (keepPaidBills) {
-            // 保留已付账单，只删未付
-            state.bills.filter((b) => billBelongsTo(b) && b.status !== 'paid').forEach((b) => trashItems.push({ id: createId(), type: 'bill', originalId: b.id, data: b, label: `¥${b.amount}`, deletedAt: todayLocal() }))
+            // 保留已付及已退还账单，其余（未付/逾期/作废）进回收站
+            state.bills.filter((b) => billBelongsTo(b) && !keepBill(b)).forEach((b) => trashItems.push({ id: createId(), type: 'bill', originalId: b.id, data: b, label: `¥${b.amount}`, deletedAt: todayLocal() }))
           } else {
             // 全部账单删除
             state.bills.filter(billBelongsTo).forEach((b) => trashItems.push({ id: createId(), type: 'bill', originalId: b.id, data: b, label: `¥${b.amount}`, deletedAt: todayLocal() }))
@@ -232,7 +234,7 @@ export const useStore = create<AppStore>()(
             rooms: state.rooms.filter((r) => r.propertyId !== id),
             tenants: state.tenants.filter((t) => !roomIds.includes(t.roomId)),
             bills: keepPaidBills
-              ? state.bills.filter((b) => !(billBelongsTo(b) && b.status !== 'paid'))
+              ? state.bills.filter((b) => !(billBelongsTo(b) && !keepBill(b)))
               : state.bills.filter((b) => !billBelongsTo(b)),
             landlordContracts: state.landlordContracts.filter((c) => c.propertyId !== id),
             trash: [...state.trash, ...trashItems],
@@ -265,11 +267,12 @@ export const useStore = create<AppStore>()(
           const room = state.rooms.find((r) => r.id === id)
           const trash: TrashItem[] = []
           if (room) trash.push({ id: createId(), type: 'room', originalId: id, data: room, label: `${formatRoomLabel(room.label)}`, deletedAt: todayLocal() })
-          // 只删未付账单，已付账单保留作为历史流水
-          state.bills.filter((b) => b.roomId === id && b.status !== 'paid').forEach((b) => trash.push({ id: createId(), type: 'bill', originalId: b.id, data: b, label: `¥${b.amount}`, deletedAt: todayLocal() }))
+          // 保留已付及已退还账单作为历史流水，其余（未付/逾期/作废）进回收站
+          const keepBill = (b: Bill) => b.status === 'paid' || b.status === 'refunded'
+          state.bills.filter((b) => b.roomId === id && !keepBill(b)).forEach((b) => trash.push({ id: createId(), type: 'bill', originalId: b.id, data: b, label: `¥${b.amount}`, deletedAt: todayLocal() }))
           return {
             rooms: state.rooms.filter((r) => r.id !== id),
-            bills: state.bills.filter((b) => !(b.roomId === id && b.status !== 'paid')),
+            bills: state.bills.filter((b) => !(b.roomId === id && !keepBill(b))),
             trash: [...state.trash, ...trash],
             auditLogs: recordLog(state, 'delete', 'room', id, `${formatRoomLabel(room.label)}`),
           }
@@ -345,10 +348,10 @@ export const useStore = create<AppStore>()(
           const tenant = state.tenants.find((t) => t.id === id)
           const trash: TrashItem[] = []
           if (tenant) trash.push({ id: createId(), type: 'tenant', originalId: id, data: tenant, label: tenant.name, deletedAt: todayLocal() })
-          state.bills.filter((b) => b.tenantId === id).forEach((b) => trash.push({ id: createId(), type: 'bill', originalId: b.id, data: b, label: `¥${b.amount} ${b.type}`, deletedAt: todayLocal() }))
+          state.bills.filter((b) => b.tenantId === id && b.direction === 'receivable').forEach((b) => trash.push({ id: createId(), type: 'bill', originalId: b.id, data: b, label: `¥${b.amount} ${b.type}`, deletedAt: todayLocal() }))
           return {
             tenants: state.tenants.filter((t) => t.id !== id),
-            bills: state.bills.filter((b) => b.tenantId !== id),
+            bills: state.bills.filter((b) => !(b.tenantId === id && b.direction === 'receivable')),
             rooms: tenant
               ? state.rooms.map((r) => {
                   if (r.id !== tenant.roomId || r.status !== 'occupied') return r
@@ -468,24 +471,24 @@ export const useStore = create<AppStore>()(
           const updated = current ? { ...current, ...bill, paidAt } : undefined
           const unpaying = current?.status === 'paid' && (nextStatus === 'pending' || nextStatus === 'overdue')
           const remainder = unpaying && updated ? findSplitRemainder(state.bills, updated) : undefined
-          if (updated && remainder) {
+          if (current && updated && remainder) {
             const merged = mergeSplitBack(updated, remainder)
             return {
               bills: state.bills
-                .filter((b) => b.id !== remainder.id)
-                .map((b) => (b.id === id ? merged : b)),
+                .filter((b) => b.id !== id)
+                .map((b) => (b.id === remainder.id ? merged : b)),
               trash: [
                 ...state.trash,
                 {
                   id: createId(),
                   type: 'bill' as const,
-                  originalId: remainder.id,
-                  data: remainder,
-                  label: `¥${remainder.amount} ${remainder.type}`,
+                  originalId: id,
+                  data: current,
+                  label: `¥${current.amount} ${current.type}`,
                   deletedAt: todayLocal(),
                 },
               ],
-              auditLogs: recordLog(state, 'update', 'bill', id, `撤回收款，合并回账单 ¥${merged.amount}`),
+              auditLogs: recordLog(state, 'update', 'bill', merged.id, `撤回收款，合并回账单 ¥${merged.amount}`),
             }
           }
 
@@ -842,6 +845,8 @@ export const useStore = create<AppStore>()(
             if (b.tenantId && !state.tenants.some(t => t.id === b.tenantId)) return state
             if (b.roomId && !state.rooms.some(r => r.id === b.roomId)) return state
             if (b.landlordContractId && !state.landlordContracts.some(c => c.id === b.landlordContractId)) return state
+            // 防止撤回收款并回后，再从回收站恢复被并掉的一笔造成同期重复计费
+            if (findOverlappingActiveBill(state.bills, b)) return state
           }
           // 恢复房间时校验所属房源存在（防止孤儿房间）
           if (item.type === 'room') {

@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useStore } from '../store/useStore'
 import { TrashType } from '../types'
+import { findOverlappingActiveBill } from '../utils/payment-split'
 import ConfirmModal from '../components/ConfirmModal'
 import AlertModal from '../components/AlertModal'
 import { Trash2, RotateCcw, ChevronLeft, AlertTriangle, Search } from 'lucide-react'
@@ -26,7 +27,7 @@ const allTypes: TrashType[] = ['property', 'room', 'tenant', 'landlord_contract'
 
 export default function Trash() {
   const navigate = useNavigate()
-  const { trash, tenants, rooms, landlordContracts, properties, restoreFromTrash, permanentlyDelete, emptyTrash } = useStore()
+  const { trash, tenants, rooms, landlordContracts, properties, bills, restoreFromTrash, permanentlyDelete, emptyTrash } = useStore()
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [confirmClear, setConfirmClear] = useState(false)
   const [batchDeleteConfirm, setBatchDeleteConfirm] = useState(false)
@@ -75,7 +76,10 @@ export default function Trash() {
     }
     if (item.type !== 'bill') return null
     const b = item.data
-    return checkRef('tenant', b.tenantId, '租客') ?? checkRef('room', b.roomId, '房间') ?? checkRef('landlord_contract', b.landlordContractId, '业主合同')
+    const refErr = checkRef('tenant', b.tenantId, '租客') ?? checkRef('room', b.roomId, '房间') ?? checkRef('landlord_contract', b.landlordContractId, '业主合同')
+    if (refErr) return refErr
+    if (findOverlappingActiveBill(bills, b)) return '该账单与现有账单期间重叠，无法恢复'
+    return null
   }
 
   const handleRestore = (item: { id: string; type: TrashType; data: any }) => {

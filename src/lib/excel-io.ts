@@ -176,8 +176,8 @@ export const DATE_FIELDS = new Set([
   'cycleStart', 'cycleEnd', 'extractedAt', 'withdrawnAt',
 ])
 
-/** 字符串字段：即使 Excel 存成数字（如 11 位手机号被转数值）也强制还原为字符串 */
-export const STRING_FIELDS = new Set(['phone', 'landlordPhone', 'description'])
+/** 字符串字段：即使 Excel 存成数字（如 11 位手机号、纯数字合同编号被转数值）也强制还原为字符串 */
+export const STRING_FIELDS = new Set(['phone', 'landlordPhone', 'description', 'displayId'])
 
 /** ISO 时间戳字段：Excel 可能把 ISO 时间转成日期序列号，检测到序列号转回 ISO 字符串 */
 export const ISO_FIELDS = new Set(['createdAt', 'paidAt'])

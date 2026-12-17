@@ -397,9 +397,9 @@ export default function Properties() {
           setDeleteStep2(null)
         }}
         title="确认操作"
-        message={'是否保留已付清的账单及流水？\n\n选择"确定"= 保留已付账单\n选择"取消"= 删除所有关联账单'}
+        message={'是否保留已付及已退还的账单及流水？\n\n选择"确定"= 保留已付及已退还账单\n选择"取消"= 删除所有关联账单'}
         variant="default"
-        confirmText="保留已付账单"
+        confirmText="保留已付/已退还"
         cancelText="全部删除"
       />
 

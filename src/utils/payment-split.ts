@@ -189,6 +189,32 @@ export function findSplitRemainder(bills: Bill[], reverted: Bill): Bill | undefi
   return candidates.length === 1 ? candidates[0] : undefined
 }
 
+function billPeriod(b: Bill): { start?: string; end?: string } {
+  if (b.periodStart && b.periodEnd) return { start: b.periodStart, end: b.periodEnd }
+  const m = b.description?.match(PERIOD_RE)
+  return { start: m?.[1], end: m?.[2] }
+}
+
+/**
+ * 恢复账单前判断是否会与在账账单重复计费：同方向/同类型/同对象且覆盖期重叠。
+ * 作废与已退还（通常为负数退款冲抵）账单不参与判定，避免误伤合法退款记录。
+ */
+export function isOverlappingActiveBill(a: Bill, b: Bill): boolean {
+  if (a.id === b.id) return false
+  if (a.direction !== b.direction || a.type !== b.type) return false
+  if (a.status === 'cancelled' || b.status === 'cancelled') return false
+  if (a.status === 'refunded' || b.status === 'refunded') return false
+  if (a.amount <= 0 || b.amount <= 0) return false
+  if (!sameBillScope(a, b)) return false
+  const pa = billPeriod(a)
+  const pb = billPeriod(b)
+  return isOverlappingPeriod(pa.start, pa.end, pb.start, pb.end)
+}
+
+export function findOverlappingActiveBill(bills: Bill[], candidate: Bill): Bill | undefined {
+  return bills.find((b) => isOverlappingActiveBill(candidate, b))
+}
+
 function minDate(a?: string, b?: string): string | undefined {
   if (!a) return b
   if (!b) return a
@@ -203,6 +229,8 @@ function maxDate(a?: string, b?: string): string | undefined {
 
 /**
  * 把撤回收款的已收部分并回剩余账单：金额相加、期间取并集、描述里的日期段改成并集。
+ * 合并结果沿用剩余账单的 id/createdAt（恢复成原账单的身份），
+ * 已收那一笔由调用方移出 bills 并放入回收站（与 AGENTS.md 描述一致）。
  * dueDate/status 沿用用户在编辑弹窗里填的值（恢复原账单时即原应收日）。
  * 返回的账单不带 splitFromBillId（拆单关系已结束）。
  */
@@ -215,7 +243,10 @@ export function mergeSplitBack(reverted: Bill, remainder: Bill): Bill {
   }
 
   const merged: Bill = {
+    ...remainder,
     ...reverted,
+    id: remainder.id,
+    createdAt: remainder.createdAt || reverted.createdAt,
     amount: roundMoney(reverted.amount + remainder.amount),
     description,
     periodStart,

@@ -222,7 +222,7 @@ export default function RoomDetail() {
               {!hasDisplayTenants && (
                 <button
                   type="button"
-                  onClick={() => { setEditingTenant(undefined); setShowTenantModal(true) }}
+                  onClick={() => { setIsRenewal(false); setEditingTenant(undefined); setShowTenantModal(true) }}
                   className="text-sm text-blue-600 hover:underline flex items-center gap-1"
                 >
                   <Plus className="w-4 h-4" />新签合同
@@ -238,7 +238,7 @@ export default function RoomDetail() {
                 <p className="text-gray-500 text-sm mb-3">此房间暂无租客</p>
                 <button
                   type="button"
-                  onClick={() => { setEditingTenant(undefined); setShowTenantModal(true) }}
+                  onClick={() => { setIsRenewal(false); setEditingTenant(undefined); setShowTenantModal(true) }}
                   className="inline-flex items-center gap-1 text-sm text-blue-600 bg-blue-50 px-4 py-2 rounded-lg hover:bg-blue-100"
                 >
                   <Plus className="w-4 h-4" />新签合同
@@ -409,10 +409,11 @@ export default function RoomDetail() {
 
       <TenantModal
         isOpen={showTenantModal}
-        onClose={() => setShowTenantModal(false)}
+        onClose={() => { setShowTenantModal(false); setIsRenewal(false) }}
         onSave={(data) => {
           if (editingTenant) { updateTenant(editingTenant.id, data) }
           setEditingTenant(undefined)
+          setIsRenewal(false)
           setShowTenantModal(false)
         }}
         onContractConfirm={(tenantData, draftBills) => {

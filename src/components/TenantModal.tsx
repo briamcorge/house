@@ -477,7 +477,7 @@ export default function TenantModal({ isOpen, onClose, onSave, onContractConfirm
         <div className="sticky top-0 bg-white px-4 py-2.5 border-b border-gray-100 z-10">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-semibold text-gray-900">
-              {isEditing ? '编辑租客' : step === 'info' ? '添加租客' : '预览账单'}
+              {isRenewal ? (step === 'info' ? '续约租客' : '预览账单') : isEditing ? '编辑租客' : step === 'info' ? '添加租客' : '预览账单'}
             </h2>
             <button onClick={onClose} className="p-2 hover:bg-gray-100 rounded-full">
               <X className="w-5 h-5 text-gray-500" />
@@ -776,7 +776,8 @@ export default function TenantModal({ isOpen, onClose, onSave, onContractConfirm
 
             <div className="flex gap-3 pt-4">
               <button type="button" onClick={onClose} className="flex-1 py-3 bg-gray-100 text-gray-700 rounded-xl font-medium hover:bg-gray-200 transition-colors">取消</button>
-              {editingTenant && (
+              {/* 续约必须走「下一步 → 预览 → 确认续约」；「保存」只改旧合同字段，续约模式下隐藏以免误改旧合同 */}
+              {editingTenant && !isRenewal && (
                 <button type="button" onClick={(e) => { e.preventDefault(); handleSave(e as any) }} className="flex-1 py-3 bg-blue-600 text-white rounded-xl font-medium hover:bg-blue-700 transition-colors">保存</button>
               )}
               {/* 已退租/已续约的合同不走「下一步 → 重新生成账单」：旧合同已结束，改字段用「保存」即可 */}
@@ -890,7 +891,7 @@ export default function TenantModal({ isOpen, onClose, onSave, onContractConfirm
                 onClick={handleConfirmContract}
                 className="flex-[2] py-3 bg-green-600 text-white rounded-xl font-medium hover:bg-green-700 transition-colors"
               >
-                {editingTenant ? '保存合同修改' : '确认签约'}
+                {isRenewal ? '确认续约' : editingTenant ? '保存合同修改' : '确认签约'}
               </button>
             </div>
           </div>
