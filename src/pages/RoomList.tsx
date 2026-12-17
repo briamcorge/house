@@ -438,7 +438,7 @@ const [editContractPending, setEditContractPending] = useState<{
             addBill({ propertyId: propertyId!, landlordContractId: cid, amount: -refunds.depositRefund, type: 'deposit', status: 'refunded', direction: 'payable', paidDate: dt, dueDate: dt, description: '退押金' })
           }
           if (refunds.penalty > 0) {
-            addBill({ propertyId: propertyId!, amount: refunds.penalty, type: 'other', status: 'paid', direction: 'receivable', paidDate: dt, dueDate: dt, description: '业主违约金' })
+            addBill({ propertyId: propertyId!, landlordContractId: cid, amount: refunds.penalty, type: 'other', status: 'paid', direction: 'receivable', paidDate: dt, dueDate: dt, description: '业主违约金' })
           }
           if (refunds.rentRefund > 0) {
             const desc = refunds.rentRefundStart && refunds.rentRefundEnd

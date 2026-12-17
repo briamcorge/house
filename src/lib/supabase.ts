@@ -3,6 +3,7 @@ import { dedupeDisplayIds } from './display-id'
 import { pushSyncLog } from './sync-log'
 import { getLocalDeletionReceipt, getLocalUnpayReceipt } from './deletion-receipt'
 import { addDays360Str } from '../utils/calculator'
+import { resolveLegacyPenaltyContractId } from '../utils/landlord-contract'
 
 let _supabase: SupabaseClient | null = null
 
@@ -228,15 +229,20 @@ export function normalizeCloudData(cloudData: SupabaseData): SupabaseData {
       return { ...t, effectiveEnd: ee }
     })
     // 给旧应付账单补 landlordContractId（按 propertyId + dueDate 落在合同日期范围内匹配）
-    const contracts = cloudData.landlordContracts || []
+    // 同时给旧应收「业主违约金」补 landlordContractId（退租日可在合同期外，按合同归属兜底识别）
+    const contracts = Array.isArray(cloudData.landlordContracts) ? cloudData.landlordContracts : []
     bills = bills.map((b: any) => {
-      if (b.direction !== 'payable' || b.landlordContractId) return b
-      const c = contracts.find((c: any) =>
-        String(c.propertyId) === String(b.propertyId) &&
-        String(b.dueDate || '') >= String(c.contractStart || '') &&
-        String(b.dueDate || '') <= String(c.contractEnd || '')
-      )
-      return c ? { ...b, landlordContractId: c.id } : b
+      if (b.landlordContractId) return b
+      if (b.direction === 'payable') {
+        const c = contracts.find((c: any) =>
+          String(c.propertyId) === String(b.propertyId) &&
+          String(b.dueDate || '') >= String(c.contractStart || '') &&
+          String(b.dueDate || '') <= String(c.contractEnd || '')
+        )
+        return c ? { ...b, landlordContractId: c.id } : b
+      }
+      const legacyContractId = resolveLegacyPenaltyContractId(b, contracts)
+      return legacyContractId ? { ...b, landlordContractId: legacyContractId } : b
     })
   }
   const landlordContracts = Array.isArray(cloudData.landlordContracts) ? cloudData.landlordContracts : []

@@ -53,6 +53,9 @@ export function calcBillRemain(
   if (bill.status === 'cancelled') return 0
   const received = billAmount(bill) // 实收/实付（部分收款取实收额；负数退款单强制取账单金额）
   if (!Number.isFinite(received)) return 0 // 金额非数字（脏数据）：记 0，避免污染总额成 NaN
+  // 覆盖期只用于房租账单；卫管费等一次性费用已收即消耗完（与 profit.ts 口径一致）。
+  // 旧版卫管费账单曾带 periodStart/periodEnd，这里按类型忽略，避免被按天分摊
+  if (bill.type !== 'rent') return 0
   const period = getBillPeriod(bill)
   if (!period) return 0 // 一次性费用：无覆盖期，已收即消耗完
   const [bs, be] = period

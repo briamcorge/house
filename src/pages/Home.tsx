@@ -19,13 +19,18 @@ export default function Home() {
   const totalRooms = rooms.length
   const occupiedRooms = tenants.filter(t => t.status === 'active').length
 
+  const isCheckoutEndedTenant = (tenantId?: string) => {
+    if (!tenantId) return false
+    const t = tenants.find(x => x.id === tenantId)
+    return t?.status === 'ended' && t.endReason === 'checkout'
+  }
   const cardOverdueReceivableTotal = useMemo(() => {
     const deadline = daysFromTodayLocal(3)
     return bills.filter(b =>
       b.direction === 'receivable' &&
       (b.status === 'overdue' || (b.status === 'pending' && b.dueDate <= deadline)) &&
       b.type !== 'deposit' &&
-      !(b.tenantId && tenants.find(t => t.id === b.tenantId)?.status === 'ended')
+      !isCheckoutEndedTenant(b.tenantId)
     ).reduce((s, b) => s + b.amount, 0)
   }, [bills, tenants])
   const cardOverduePayableTotal = useMemo(() => {

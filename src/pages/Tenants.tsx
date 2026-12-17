@@ -200,7 +200,6 @@ export default function Tenants() {
         onConfirm={() => {
           if (deleteConfirmState) {
             deleteTenant(deleteConfirmState.tenantId)
-            useStore.getState().updateRoom(deleteConfirmState.roomId, { status: 'vacant' })
           }
           setDeleteConfirmState(null)
         }}

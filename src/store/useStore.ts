@@ -8,6 +8,7 @@ import { recordLocalDeletions, recordLocalUnpay } from '../lib/deletion-receipt'
 import { findSplitRemainder, mergeSplitBack } from '../utils/payment-split'
 import { formatRoomLabel, todayLocal } from '../lib/utils'
 import { getCurrentRoute } from '../lib/bug-report/route'
+import { LANDLORD_PENALTY_DESC, resolveLegacyPenaltyContractId } from '../utils/landlord-contract'
 
 interface AppStore {
   properties: Property[]
@@ -91,6 +92,13 @@ function nextDisplayId(state: AppStore, prefix: 'DL' | 'ZL'): string {
     if (item.type === trashType && item.data && typeof item.data.displayId === 'string') scan(item.data.displayId)
   }
   return `${prefix}-${String(maxNum + 1).padStart(4, '0')}`
+}
+
+/** 目标房间是否已被其他在租租客占用 */
+function isRoomOccupiedFor(state: Pick<AppStore, 'rooms' | 'tenants'>, roomId: string, excludeTenantIds: string[] = []): boolean {
+  return state.tenants.some(t =>
+    t.roomId === roomId && t.status === 'active' && !excludeTenantIds.includes(t.id)
+  )
 }
 
 // Sync outer: wraps set() to auto-upload after every mutation
@@ -279,12 +287,19 @@ export const useStore = create<AppStore>()(
         }),
 
       updateTenant: (id, tenant) =>
-        set((state) => ({
-          tenants: state.tenants.map((t) =>
-            t.id === id ? { ...t, ...tenant } : t
-          ),
-          auditLogs: recordLog(state, 'update', 'tenant', id, tenant.name || `租客`),
-        })),
+        set((state) => {
+          const current = state.tenants.find(t => t.id === id)
+          if (!current) return state
+          if (tenant.roomId && tenant.roomId !== current.roomId) {
+            if (isRoomOccupiedFor(state, tenant.roomId, [id])) return state
+          }
+          return {
+            tenants: state.tenants.map((t) =>
+              t.id === id ? { ...t, ...tenant } : t
+            ),
+            auditLogs: recordLog(state, 'update', 'tenant', id, tenant.name || `租客`),
+          }
+        }),
 
       changeTenantRoom: (tenantId, newRoomId) =>
         set((state) => {
@@ -292,12 +307,10 @@ export const useStore = create<AppStore>()(
           if (!tenant || tenant.roomId === newRoomId) return state
           const oldRoomId = tenant.roomId
           // 检查新房间是否已被其他活跃租客占用（防止一间房两个活跃租客）
-          const newRoomOccupied = state.tenants.some(t =>
-            t.roomId === newRoomId && t.id !== tenantId && t.status === 'active'
-          )
-          if (newRoomOccupied) return state
+          const targetRoom = state.rooms.find(r => r.id === newRoomId)
+          if (isRoomOccupiedFor(state, newRoomId, [tenantId])) return state
           const oldRoom = state.rooms.find(r => r.id === oldRoomId)
-          const newRoom = state.rooms.find(r => r.id === newRoomId)
+          const newRoom = targetRoom
           // 更新租客 roomId
           const updatedTenants = state.tenants.map(t =>
             t.id === tenantId ? { ...t, roomId: newRoomId } : t
@@ -306,13 +319,17 @@ export const useStore = create<AppStore>()(
           const updatedBills = state.bills.map(b =>
             b.tenantId === tenantId ? { ...b, roomId: newRoomId } : b
           )
-          // 更新房间状态
+          // 更新房间状态：只有在租租客换房才占用目标房间；已退租/已续约旧租客换房不占房
           const otherActiveInOldRoom = updatedTenants.some(
             t => t.roomId === oldRoomId && t.status === 'active' && t.id !== tenantId
           )
           const updatedRooms = state.rooms.map(r => {
-            if (r.id === oldRoomId && !otherActiveInOldRoom) return { ...r, status: 'vacant' as const }
-            if (r.id === newRoomId) return { ...r, status: 'occupied' as const }
+            if (r.id === oldRoomId && !otherActiveInOldRoom) {
+              return r.status === 'occupied' ? { ...r, status: 'vacant' as const } : r
+            }
+            if (r.id === newRoomId && tenant.status === 'active') {
+              return r.status === 'occupied' ? r : { ...r, status: 'occupied' as const }
+            }
             return r
           })
           return {
@@ -333,7 +350,11 @@ export const useStore = create<AppStore>()(
             tenants: state.tenants.filter((t) => t.id !== id),
             bills: state.bills.filter((b) => b.tenantId !== id),
             rooms: tenant
-              ? state.rooms.map((r) => r.id === tenant.roomId ? { ...r, status: 'vacant' as const } : r)
+              ? state.rooms.map((r) => {
+                  if (r.id !== tenant.roomId || r.status !== 'occupied') return r
+                  const hasOtherActive = state.tenants.some((t) => t.id !== id && t.roomId === r.id && t.status === 'active')
+                  return hasOtherActive ? r : { ...r, status: 'vacant' as const }
+                })
               : state.rooms,
             trash: [...state.trash, ...trash],
             auditLogs: recordLog(state, 'delete', 'tenant', id, `${tenant.name}`),
@@ -505,6 +526,7 @@ export const useStore = create<AppStore>()(
 
       createTenantContract: (tenant, draftBills, roomId) =>
         set((state) => {
+          if (isRoomOccupiedFor(state, roomId)) return state
           const tenantId = createId()
           const now = new Date().toISOString()
           const newTenant: Tenant = { ...tenant, displayId: nextDisplayId(state, 'ZL'), id: tenantId, status: 'active', createdAt: now }
@@ -518,8 +540,8 @@ export const useStore = create<AppStore>()(
             direction: 'receivable' as const,
             dueDate: b.dueDate,
             description: b.description,
-            periodStart: b.periodStart,
-            periodEnd: b.periodEnd,
+            periodStart: b.periodStart || undefined,
+            periodEnd: b.periodEnd || undefined,
             createdAt: now,
           }))
           return {
@@ -538,9 +560,15 @@ export const useStore = create<AppStore>()(
       editTenantContract: (tenantId, tenant, draftBills, roomId) =>
         set((state) => {
           const now = new Date().toISOString()
+          const oldTenant = state.tenants.find((t) => t.id === tenantId)
+          if (!oldTenant) return state
+          const oldRoomId = oldTenant.roomId
+          // store 层占用防线：换房目标被占用时整次编辑拒绝（不删旧账单、不写删除回执）
+          if (oldRoomId !== roomId && isRoomOccupiedFor(state, roomId, [tenantId])) return state
           // 被替换掉的旧应收账单（本操作有意不入回收站）→ 登记本机删除回执，
           // 让推送闸门知道这批删除是合法操作（2026-10-10 闸门误伤修复，见 lib/deletion-receipt.ts）
-          const removedBills = state.bills.filter((b) => b.roomId === roomId && b.direction === 'receivable' && b.tenantId === tenantId)
+          // 按 tenantId 匹配而非新 roomId：编辑合同时换房，旧房间的账单也要一并替换，否则会残留
+          const removedBills = state.bills.filter((b) => b.direction === 'receivable' && b.tenantId === tenantId)
           recordLocalDeletions(removedBills.map((b) => b.id))
           const newBills: Bill[] = draftBills.map((b) => ({
             id: createId(),
@@ -552,18 +580,32 @@ export const useStore = create<AppStore>()(
             direction: 'receivable' as const,
             dueDate: b.dueDate,
             description: b.description,
-            periodStart: b.periodStart,
-            periodEnd: b.periodEnd,
+            periodStart: b.periodStart || undefined,
+            periodEnd: b.periodEnd || undefined,
             createdAt: now,
           }))
+          const isActive = oldTenant.status === 'active'
           return {
             tenants: state.tenants.map((t) =>
-              t.id === tenantId ? { ...t, ...tenant, id: tenantId, createdAt: t.createdAt, status: 'active' } : t
+              t.id === tenantId ? { ...t, ...tenant, id: tenantId, createdAt: t.createdAt, status: t.status } : t
             ),
             bills: [
               ...state.bills.filter((b) => !removedBills.includes(b)),
               ...newBills,
             ],
+            // 编辑合同时换房：在租租客才占用新房间；旧房间在无其他在租租客时置为空置
+            rooms: oldRoomId && oldRoomId !== roomId
+              ? state.rooms.map((r) => {
+                  if (r.id === roomId) {
+                    return isActive && r.status !== 'occupied' ? { ...r, status: 'occupied' as const } : r
+                  }
+                  if (r.id === oldRoomId) {
+                    const hasOtherActive = state.tenants.some((t) => t.id !== tenantId && t.roomId === oldRoomId && t.status === 'active')
+                    return hasOtherActive || r.status !== 'occupied' ? r : { ...r, status: 'vacant' as const }
+                  }
+                  return r
+                })
+              : state.rooms,
             auditLogs: recordLog(state, 'update', 'tenant', tenantId, `修改合同`),
           }
         }),
@@ -571,6 +613,9 @@ export const useStore = create<AppStore>()(
       renewTenantContract: (oldTenantId, tenant, draftBills, roomId) =>
         set((state) => {
           const now = new Date().toISOString()
+          const oldTenant = state.tenants.find((t) => t.id === oldTenantId)
+          // store 层占用防线：原地续约（同房间）允许；换到其他房间时目标不能已被占用
+          if (oldTenant?.roomId !== roomId && isRoomOccupiedFor(state, roomId, [oldTenantId])) return state
           const newTenantId = createId()
           const newTenant: Tenant = { ...tenant, displayId: nextDisplayId(state, 'ZL'), id: newTenantId, status: 'active', createdAt: now, previousTenantId: oldTenantId }
           const newBills: Bill[] = draftBills.map((b) => ({
@@ -583,8 +628,8 @@ export const useStore = create<AppStore>()(
             direction: 'receivable' as const,
             dueDate: b.dueDate,
             description: b.description,
-            periodStart: b.periodStart,
-            periodEnd: b.periodEnd,
+            periodStart: b.periodStart || undefined,
+            periodEnd: b.periodEnd || undefined,
             createdAt: now,
           }))
           return {
@@ -630,6 +675,22 @@ export const useStore = create<AppStore>()(
         set((state) => {
           const contract = state.landlordContracts.find((c) => c.id === id)
           const trash: TrashItem[] = []
+          // 合同关联账单：应付账单沿用原规则；应收账单清理该合同的退租违约金（含旧数据无 cid 的兜底），避免悬挂引用
+          const isContractBill = (b: Bill) => {
+            if (b.direction === 'payable') {
+              return b.landlordContractId === id ||
+                (!b.landlordContractId &&
+                  b.propertyId === propertyId &&
+                  !!contract &&
+                  b.dueDate >= contract.contractStart &&
+                  b.dueDate <= contract.contractEnd)
+            }
+            if (b.direction !== 'receivable') return false
+            if (b.landlordContractId === id) return true
+            return String(b.description || '') === LANDLORD_PENALTY_DESC &&
+              resolveLegacyPenaltyContractId(b, state.landlordContracts) === id
+          }
+          const billsToDelete = contract ? state.bills.filter(isContractBill) : []
           if (contract) {
             trash.push({ id: createId(), type: 'landlord_contract', originalId: id, data: contract, label: `代理合同 ${contract.displayId}`, deletedAt: todayLocal() })
             // 删除该合同关联的应付账单（landlordContractId 精确匹配）
@@ -637,27 +698,12 @@ export const useStore = create<AppStore>()(
             // ⚠️ 设计前提（2026-09-03 用户确认，勿报 bug）：「提前续约」= 提前办理续约手续，
             // 新合同日期从旧合同结束后开始（衔接不重叠），因此兜底按日期匹配不会误删续约新合同的账单。
             // 若未来出现同一房源多份合同日期重叠的数据，此兜底需加「排除其他合同期间」保护，勿直接改。
-            state.bills.filter((b) =>
-              b.direction === 'payable' &&
-              (b.landlordContractId === id ||
-                (!b.landlordContractId &&
-                  b.propertyId === propertyId &&
-                  b.dueDate >= contract.contractStart &&
-                  b.dueDate <= contract.contractEnd))
-            ).forEach((b) => trash.push({ id: createId(), type: 'bill', originalId: b.id, data: b, label: `¥${b.amount}`, deletedAt: todayLocal() }))
+            billsToDelete.forEach((b) => trash.push({ id: createId(), type: 'bill', originalId: b.id, data: b, label: `¥${b.amount}`, deletedAt: todayLocal() }))
           }
+          const deletedIds = new Set(billsToDelete.map((b) => b.id))
           return {
             landlordContracts: state.landlordContracts.filter((c) => c.id !== id),
-            bills: contract
-              ? state.bills.filter((b) =>
-                  !(b.direction === 'payable' &&
-                    (b.landlordContractId === id ||
-                      (!b.landlordContractId &&
-                        b.propertyId === propertyId &&
-                        b.dueDate >= contract.contractStart &&
-                        b.dueDate <= contract.contractEnd)))
-                )
-              : state.bills,
+            bills: deletedIds.size ? state.bills.filter((b) => !deletedIds.has(b.id)) : state.bills,
             trash: [...state.trash, ...trash],
             auditLogs: recordLog(state, 'delete', 'landlord_contract', id, `删除业主合同`),
           }
@@ -688,20 +734,25 @@ export const useStore = create<AppStore>()(
 
       restoreLandlordContract: (id) =>
         set((state) => {
+          const contract = state.landlordContracts.find(c => c.id === id)
           // 撤销退租时生成的账单：退押金/业主违约金/退租金
+          // 旧数据的业主违约金账单曾漏写 landlordContractId → 按房源合同归属兜底识别
+          // （退租日可在合同期外，不能要求 dueDate 落在合同起止内）
           const checkoutBillIds = new Set(
             state.bills
-              .filter(b => b.landlordContractId === id && (
-                b.description === '退押金' ||
-                b.description === '业主违约金' ||
-                String(b.description || '').startsWith('退租金')
-              ))
+              .filter(b => {
+                const desc = String(b.description || '')
+                const isCheckoutBill = desc === '退押金' || desc === LANDLORD_PENALTY_DESC || desc.startsWith('退租金')
+                if (!isCheckoutBill) return false
+                if (b.landlordContractId === id) return true
+                return desc === LANDLORD_PENALTY_DESC &&
+                  resolveLegacyPenaltyContractId(b, state.landlordContracts) === id
+              })
               .map(b => b.id)
           )
           // 被撤销的退租账单不进回收站 → 登记本机删除回执（2026-10-10 闸门误伤修复）
           recordLocalDeletions([...checkoutBillIds])
           // 找回退租时暂存的未付账单（未来期数）
-          const contract = state.landlordContracts.find(c => c.id === id)
           const pendingBills = contract?.pendingBills || []
           return {
             landlordContracts: state.landlordContracts.map((c) =>
@@ -724,7 +775,13 @@ export const useStore = create<AppStore>()(
           return {
             tenants: state.tenants.filter((t) => t.id !== id),
             bills: state.bills.filter((b) => !(b.roomId === roomId && b.direction === 'receivable' && b.tenantId === id)),
-            rooms: state.rooms.map((r) => r.id === roomId && r.status === 'occupied' ? { ...r, status: 'vacant' as const } : r),
+            rooms: state.rooms.map((r) =>
+              r.id === roomId &&
+              r.status === 'occupied' &&
+              !state.tenants.some((t) => t.id !== id && t.roomId === roomId && t.status === 'active')
+                ? { ...r, status: 'vacant' as const }
+                : r
+            ),
             trash: [...state.trash, ...trash],
             auditLogs: recordLog(state, 'delete', 'tenant', id, `${tenant.name}`),
           }
@@ -842,7 +899,7 @@ export const useStore = create<AppStore>()(
   },
   {
     name: 'property-manager-data',
-    version: 8,
+    version: 9,
     onRehydrateStorage: () => () => { hydrated = true },
     migrate: (persistedState: unknown, version: number) => {
       let state = persistedState as Record<string, unknown>
@@ -966,6 +1023,16 @@ export const useStore = create<AppStore>()(
       // v7→v8: 添加用户设置，默认 showPropertyBills（不覆盖已有值）
       if (version <= 7) {
         state = { ...state, settings: { showPropertyBills: true, ...(state.settings as Record<string, unknown> || {}) } }
+      }
+      // v8→v9: 给旧应收「业主违约金」回填 landlordContractId（退租日允许在合同期外）
+      if (version <= 8) {
+        const contracts = arrOf(state.landlordContracts)
+        const bills = arrOf(state.bills).map(b => {
+          if (b.landlordContractId) return b
+          const cid = resolveLegacyPenaltyContractId(b as any, contracts as any)
+          return cid ? { ...b, landlordContractId: cid } : b
+        })
+        state = { ...state, bills }
       }
       return state as unknown as AppStore
     },

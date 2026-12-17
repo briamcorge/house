@@ -3,6 +3,7 @@ import { Bill, Property, Tenant, Room, BillDirection, LandlordContract } from '.
 import { X, Home, User, DollarSign, Calendar, FileText, Check, ChevronDown } from 'lucide-react'
 import { formatDate, repeatDueDate } from '../utils/calculator'
 import { formatRoomLabel } from '../lib/utils'
+import { buildBillBaseData, canOmitRoomAndTenantForPenaltyEdit } from '../utils/bill-form'
 import WheelDatePicker from './WheelDatePicker'
 
 interface BillModalProps {
@@ -134,13 +135,15 @@ export default function BillModal({ isOpen, onClose, onSave, properties, rooms, 
       return
     }
 
-    if (direction === 'receivable' && !roomId) {
+    const canOmitRoomAndTenant = canOmitRoomAndTenantForPenaltyEdit(editingBill, direction, roomId, tenantId)
+
+    if (direction === 'receivable' && !roomId && !canOmitRoomAndTenant) {
       showError(setError, '请选择房间')
       return
     }
 
-    // 应收账单必须归属租客（防止孤儿账单：有房间无租客，导致利润计算漏算）
-    if (direction === 'receivable' && !tenantId) {
+    // 应收账单必须归属租客（防止孤儿账单：有房间无租客，导致利润计算漏算）；业主违约金例外
+    if (direction === 'receivable' && !tenantId && !canOmitRoomAndTenant) {
       showError(setError, '请选择租客（应收账单必须归属租客）')
       return
     }
@@ -168,22 +171,20 @@ export default function BillModal({ isOpen, onClose, onSave, properties, rooms, 
       return
     }
 
-    const baseData = {
-      propertyId: direction === 'payable' ? propertyId : undefined,
-      roomId: direction === 'receivable' ? roomId : undefined,
-      tenantId: tenantId || undefined,
+    const baseData = buildBillBaseData({
+      direction,
+      editingBill,
+      propertyId,
+      roomId,
+      tenantId,
+      landlordContractId,
       amount: amountNum,
       type,
       status,
-      direction,
       dueDate,
-      paidDate: status === 'paid' ? (paidDate || dueDate) : undefined,
-      // 「实收金额」输入已于 2026-11-29 移除（部分收款统一走收款弹窗拆单）。
-      // 这里保留历史值，避免编辑一张导入过的账单时把已有的实收金额抹掉。
-      paidAmount: editingBill?.paidAmount,
-      landlordContractId: direction === 'payable' ? (landlordContractId || undefined) : undefined,
-      description: description || undefined,
-    }
+      paidDate,
+      description,
+    })
 
     if (repeatMode && !editingBill) {
       // 按周期生成多笔账单（首笔保持原日期，后续按 30/360 顺延，避免 31号/2月 漂移）

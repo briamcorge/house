@@ -4,6 +4,7 @@ import { X, User, Phone, Home, Calendar, DollarSign, ChevronRight, ChevronLeft, 
 import { formatDate, generateRentBills, applyVacancyAllowance, DraftBill, addDays360Str, parseDate360 } from '../utils/calculator'
 import { useStore } from '../store/useStore'
 import { formatRoomLabel } from '../lib/utils'
+import { checkTenantContractRange, shouldValidateTenantContractRange, type TenantContractRangeCheckResult } from '../utils/landlord-contract'
 import ConfirmModal from './ConfirmModal'
 import WheelDatePicker from './WheelDatePicker'
 
@@ -79,6 +80,7 @@ export default function TenantModal({ isOpen, onClose, onSave, onContractConfirm
   const [draftBills, setDraftBills] = useState<DraftBill[]>([])
   const [billKey, setBillKey] = useState(0)
   const [confirmRegen, setConfirmRegen] = useState(false)
+  const [pendingRangeConfirm, setPendingRangeConfirm] = useState<{ action: 'next' | 'save'; message: string } | null>(null)
   const { landlordContracts, bills } = useStore()
 
   // 编辑非续约模式：该租客已有的已收/已退应收账单数（重新生成账单会删除这些记录）
@@ -160,6 +162,7 @@ export default function TenantModal({ isOpen, onClose, onSave, onContractConfirm
     setError('')
     setStep('info')
     setDepositTouched(false)
+    setPendingRangeConfirm(null)
   }, [isOpen, editingTenant, selectedRoomId])
 
   // 续约模式：押金默认按新月租自动调整（保持旧合同的押金倍数，如押一/押二），
@@ -248,12 +251,13 @@ export default function TenantModal({ isOpen, onClose, onSave, onContractConfirm
     }
     const otherFeeVal = parseFloat(otherFeeAmount)
     if (!isNaN(otherFeeVal) && otherFeeVal > 0) {
+      // 卫管费等一次性费用不带覆盖期：带上合同起止会被「可支配余额」按天分摊（口径见 balance.ts）
       extras.push({
         type: 'other',
         amount: otherFeeVal,
         dueDate: contractStart,
-        periodStart: contractStart,
-        periodEnd: contractEnd,
+        periodStart: '',
+        periodEnd: '',
         description: otherFeeName,
       })
     }
@@ -269,6 +273,53 @@ export default function TenantModal({ isOpen, onClose, onSave, onContractConfirm
     if (vacancyStart < contractStart) return '免租期开始日不能早于合同开始日'
     if (vacancyEnd > contractEnd) return '免租期结束日不能晚于合同结束日'
     return null
+  }
+
+  const buildTenantPayload = (): Omit<Tenant, 'id' | 'createdAt' | 'displayId'> => ({
+    name: name.trim(),
+    phone: phone.trim() || undefined,
+    roomId,
+    contractStart,
+    contractEnd,
+    monthlyRent: parseFloat(monthlyRent) || 0,
+    paymentMethod,
+    advanceDays,
+    billSplit,
+    deposit: deposit ? parseFloat(deposit) : undefined,
+    otherFeeName: otherFeeName === '卫管费' && !otherFeeAmount ? undefined : otherFeeName,
+    otherFeeAmount: otherFeeAmount ? parseFloat(otherFeeAmount) : undefined,
+    // 免租期只在勾选时写入；不勾选一律 undefined（清空，避免取消勾选后旧值残留）
+    vacancyStart: vacancyEnabled ? vacancyStart || undefined : undefined,
+    vacancyEnd: vacancyEnabled ? vacancyEnd || undefined : undefined,
+    // 编辑已退租租客时保留原状态，避免「复活」为在租（房间状态不一致/一房双租客）
+    status: editingTenant?.status ?? 'active',
+  })
+
+  /** 校验租客合同日期与业主（代理）合同期的关系：无业主合同硬拦，超出业主合同期可确认后放行 */
+  const checkLandlordContractRange = (): TenantContractRangeCheckResult => {
+    if (!selectedRoom) return { status: 'ok' }
+    if (!shouldValidateTenantContractRange(
+      editingTenant,
+      { roomId, contractStart, contractEnd },
+      { force: !!isRenewal },
+    )) return { status: 'ok' }
+    return checkTenantContractRange(
+      selectedRoom.propertyId,
+      contractStart,
+      contractEnd,
+      useStore.getState().landlordContracts,
+    )
+  }
+
+  const proceedToPreview = () => {
+    regenerateBills()
+    setError('')
+    setStep('preview')
+  }
+
+  const submitEditSave = () => {
+    onSave(buildTenantPayload())
+    onClose()
   }
 
   const handleNext = () => {
@@ -304,28 +355,18 @@ export default function TenantModal({ isOpen, onClose, onSave, onContractConfirm
       return
     }
 
-    // 校验租客合同日期不能超出房屋代理合同
-    if (!editingTenant && selectedRoom) {
-      const allContracts = useStore.getState().landlordContracts
-      const lc = allContracts.filter(c => c.propertyId === selectedRoom.propertyId).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
-      if (lc) {
-        if (contractStart < lc.contractStart) {
-          showError(setError, `租赁合同开始日不能早于代理合同（${lc.contractStart}）`)
-          return
-        }
-        if (contractEnd > lc.contractEnd) {
-          showError(setError, `租赁合同结束日不能晚于代理合同（${lc.contractEnd}）`)
-          return
-        }
-      } else {
-        showError(setError, '请先签订该房源的业主合同')
-        return
-      }
+    // 新建/换房/改合同日期/续约时校验租客合同日期与业主合同期：无业主合同硬拦，超出可确认后放行
+    const lcCheck = checkLandlordContractRange()
+    if (lcCheck.status === 'blocked') {
+      showError(setError, lcCheck.message)
+      return
+    }
+    if (lcCheck.status === 'confirm') {
+      setPendingRangeConfirm({ action: 'next', message: lcCheck.message })
+      return
     }
 
-    regenerateBills()
-    setError('')
-    setStep('preview')
+    proceedToPreview()
   }
 
   const handleSave = (e: React.FormEvent) => {
@@ -358,44 +399,17 @@ export default function TenantModal({ isOpen, onClose, onSave, onContractConfirm
         showError(setError, '请输入月租金')
         return
       }
-      // 校验租客合同日期不能超出房屋代理合同（与 handleNext 一致；编辑模式同样校验，防止改出业主合同范围）
-      if (selectedRoom) {
-        const allContracts = useStore.getState().landlordContracts
-        const lc = allContracts.filter(c => c.propertyId === selectedRoom.propertyId).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
-        if (lc) {
-          if (contractStart < lc.contractStart) {
-            showError(setError, `租赁合同开始日不能早于代理合同（${lc.contractStart}）`)
-            return
-          }
-          if (contractEnd > lc.contractEnd) {
-            showError(setError, `租赁合同结束日不能晚于代理合同（${lc.contractEnd}）`)
-            return
-          }
-        } else {
-          showError(setError, '请先签订该房源的业主合同')
-          return
-        }
+      // 校验租客合同日期与业主合同期（与 handleNext 共用同一校验）
+      const lcCheck = checkLandlordContractRange()
+      if (lcCheck.status === 'blocked') {
+        showError(setError, lcCheck.message)
+        return
       }
-      onSave({
-        name: name.trim(),
-        phone: phone.trim() || undefined,
-        roomId,
-        contractStart,
-        contractEnd,
-        monthlyRent: parseFloat(monthlyRent) || 0,
-        paymentMethod,
-        advanceDays,
-        billSplit,
-        deposit: deposit ? parseFloat(deposit) : undefined,
-        otherFeeName: otherFeeName === '卫管费' && !otherFeeAmount ? undefined : otherFeeName,
-        otherFeeAmount: otherFeeAmount ? parseFloat(otherFeeAmount) : undefined,
-        // 免租期只在勾选时写入；不勾选一律 undefined（清空，避免取消勾选后旧值残留）
-        vacancyStart: vacancyEnabled ? vacancyStart || undefined : undefined,
-        vacancyEnd: vacancyEnabled ? vacancyEnd || undefined : undefined,
-        // 编辑已退租租客时保留原状态，避免「复活」为在租（房间状态不一致/一房双租客）
-        status: editingTenant?.status ?? 'active',
-      })
-      onClose()
+      if (lcCheck.status === 'confirm') {
+        setPendingRangeConfirm({ action: 'save', message: lcCheck.message })
+        return
+      }
+      submitEditSave()
     }
   }
 
@@ -411,22 +425,15 @@ export default function TenantModal({ isOpen, onClose, onSave, onContractConfirm
       showError(setError, '账单金额必须大于 0，请返回检查')
       return
     }
-    const tenantData: Omit<Tenant, 'id' | 'createdAt' | 'displayId'> = {
-      name: name.trim(),
-      phone: phone.trim() || undefined,
-      roomId,
-      contractStart,
-      contractEnd,
-      monthlyRent: parseFloat(monthlyRent) || 0,
-      paymentMethod,
-      advanceDays,
-      billSplit,
-      deposit: deposit ? parseFloat(deposit) : undefined,
-      otherFeeName: otherFeeName === '卫管费' && !otherFeeAmount ? undefined : otherFeeName,
-      otherFeeAmount: otherFeeAmount ? parseFloat(otherFeeAmount) : undefined,
-      // 编辑已退租租客时保留原状态，避免「复活」为在租
-      status: editingTenant?.status ?? 'active',
+    if (editingTenant && roomId !== editingTenant.roomId) {
+      const { rooms: allRooms, tenants: allTenants } = useStore.getState()
+      const targetRoom = allRooms.find(r => r.id === roomId)
+      if (targetRoom?.status === 'occupied' || allTenants.some(t => t.roomId === roomId && t.status === 'active' && t.id !== editingTenant.id)) {
+        showError(setError, '该房间已有在租租客，不能将租客移入')
+        return
+      }
     }
+    const tenantData = buildTenantPayload()
     if (editingTenant) {
       onContractUpdate?.(editingTenant.id, tenantData, draftBills)
     } else {
@@ -772,8 +779,7 @@ export default function TenantModal({ isOpen, onClose, onSave, onContractConfirm
               {editingTenant && (
                 <button type="button" onClick={(e) => { e.preventDefault(); handleSave(e as any) }} className="flex-1 py-3 bg-blue-600 text-white rounded-xl font-medium hover:bg-blue-700 transition-colors">保存</button>
               )}
-              {/* 已退租/已续约的合同不走「下一步 → 重新生成账单」：editTenantContract 会把状态强制置回 active，
-                  在租客管理（唯一能编辑旧租客的入口）里会因此复活已结束的合同。改字段用「保存」即可。 */}
+              {/* 已退租/已续约的合同不走「下一步 → 重新生成账单」：旧合同已结束，改字段用「保存」即可 */}
               {(!editingTenant || editingTenant.status === 'active') && (
                 <button type="button" onClick={handleNext} className="flex-1 py-3 bg-blue-600 text-white rounded-xl font-medium hover:bg-blue-700 transition-colors flex items-center justify-center gap-1">
                   下一步 <ChevronRight className="w-4 h-4" />
@@ -1002,6 +1008,23 @@ export default function TenantModal({ isOpen, onClose, onSave, onContractConfirm
       message={`该租客已有 ${editingPaidBillCount} 笔已收/已退账单。保存合同修改将删除这些账单记录（删除后需在账单页手动重新添加），是否继续？`}
       confirmText="继续，删除并重新生成"
       cancelText="取消"
+    />
+
+    {/* 租客合同超出业主合同期：允许特殊情况，二次确认后放行 */}
+    <ConfirmModal
+      isOpen={pendingRangeConfirm !== null}
+      onClose={() => setPendingRangeConfirm(null)}
+      onConfirm={() => {
+        const action = pendingRangeConfirm?.action
+        setPendingRangeConfirm(null)
+        if (action === 'next') proceedToPreview()
+        else if (action === 'save') submitEditSave()
+      }}
+      title="租客合同超出业主合同期"
+      message={pendingRangeConfirm?.message || ''}
+      confirmText="仍要继续"
+      cancelText="返回修改"
+      variant="default"
     />
     </>
   )

@@ -164,10 +164,11 @@ export default function Bills() {
         ? b.status === 'paid' && b.amount >= 0
         : b.status === filterStatus
     if (!matchesStatus) return false
-    // 对于"未收"筛选，排除已退租租客的应收账单
+    // 对于"未收"筛选，排除已退租（checkout）租客的应收账单；
+    // 续约（renew）旧合同的未付账单依然有效，必须继续显示
     if (filterStatus === 'pending' && b.direction === 'receivable' && b.tenantId) {
       const tenant = tenants.find(t => t.id === b.tenantId)
-      if (tenant?.status === 'ended') return false
+      if (tenant?.status === 'ended' && tenant.endReason === 'checkout') return false
     }
     return true
   }, [direction, filterStatus, tenants])
@@ -276,6 +277,11 @@ export default function Bills() {
           <div className={contractFilter ? 'hidden' : ''}>
           <div className="grid grid-cols-5 gap-1 mb-3">
             {(() => {
+              const isCheckoutEnded = (tenantId?: string) => {
+                if (!tenantId) return false
+                const t = tenants.find(x => x.id === tenantId)
+                return t?.status === 'ended' && t.endReason === 'checkout'
+              }
               const receivablePaid = bills.filter(b => b.direction === 'receivable' && b.status === 'paid' && b.type !== 'deposit' && b.amount >= 0).reduce((s, b) => s + b.amount, 0)
               const receivableRefunded = bills.filter(b => b.direction === 'receivable' && (b.status === 'refunded' || (b.status === 'paid' && b.amount < 0))).reduce((s, b) => s + Math.abs(b.amount), 0)
               const receivableUnpaid = bills.filter(b =>
@@ -283,7 +289,7 @@ export default function Bills() {
                 b.status !== 'paid' &&
                 b.status !== 'refunded' &&
                 b.status !== 'cancelled' &&
-                !(b.tenantId && tenants.find(t => t.id === b.tenantId)?.status === 'ended') &&
+                !isCheckoutEnded(b.tenantId) &&
                 b.type !== 'deposit'
               ).reduce((s, b) => s + b.amount, 0)
               const payablePaid = bills.filter(b => b.direction === 'payable' && b.status === 'paid' && b.type !== 'deposit' && b.amount >= 0).reduce((s, b) => s + b.amount, 0)
