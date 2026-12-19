@@ -14,6 +14,7 @@ import { pushAuthDiag, getAuthDiag, clearAuthDiag, AuthDiagEntry } from '../lib/
 import { getSyncLog, getLastSyncOkAt } from '../lib/sync-log'
 import { calculatePeriodProfit, PeriodProfitResult } from '../utils/profit'
 import { calculateBalance } from '../utils/balance'
+import { sumSettledDepositBills } from '../utils/deposit'
 import { todayLocal } from '../lib/utils'
 import {
   SHEET_NAMES,
@@ -172,11 +173,10 @@ const [showPropPickerForProfit, setShowPropPickerForProfit] = useState(false)
   }
 
   // 已收租户押金：仅统计已收(paid)与已退(refunded 负数抵减)的押金账单；pending/overdue 未收的不计入
-  const depositPaidStatuses = new Set(['paid', 'refunded'])
-  const depositBalance = bills.filter(b => (b.type === 'deposit' || (b.description as string)?.includes('押金')) && b.direction === 'receivable' && depositPaidStatuses.has(b.status)).reduce((s, b) => s + Number(b.amount), 0)
-  const paidDeposit = bills.filter(b => (b.type === 'deposit' || (b.description as string)?.includes('押金')) && b.direction === 'payable' && depositPaidStatuses.has(b.status)).reduce((s, b) => s + Number(b.amount), 0)
-  const depositBills = bills.filter(b => (b.type === 'deposit' || (b.description as string)?.includes('押金')) && b.direction === 'receivable' && depositPaidStatuses.has(b.status))
-  const paidDepositBills = bills.filter(b => (b.type === 'deposit' || (b.description as string)?.includes('押金')) && b.direction === 'payable' && depositPaidStatuses.has(b.status))
+  const depositBills = bills.filter(b => b.direction === 'receivable' && (b.status === 'paid' || b.status === 'refunded') && (b.type === 'deposit' || String(b.description || '').includes('押金')))
+  const paidDepositBills = bills.filter(b => b.direction === 'payable' && (b.status === 'paid' || b.status === 'refunded') && (b.type === 'deposit' || String(b.description || '').includes('押金')))
+  const depositBalance = sumSettledDepositBills(depositBills)
+  const paidDeposit = sumSettledDepositBills(paidDepositBills)
   // 可支配余额：按覆盖期"按天消耗"的预交未住净额 = 租客侧剩余 − 业主侧剩余（不含押金，押金见左侧两张卡）。
   // 随日期每天变化（今天当天算已住）；负数 = 垫钱。完整规则与例子见 utils/balance.ts 的 calcBillRemain 注释。
   const { balance } = calculateBalance(bills, todayLocal(), tenants)

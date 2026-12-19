@@ -13,6 +13,7 @@ import WheelDatePicker from '../components/WheelDatePicker'
 import { addDays360Str, calcCoveredPeriodEnd, freeDaysInPeriod } from '../utils/calculator'
 import { todayLocal, formatRoomLabel } from '../lib/utils'
 import { planPartialPayment } from '../utils/payment-split'
+import { calculateTenantDepositBalance, refundableDepositAmount } from '../utils/deposit'
 import { vibratePaymentSuccess } from '../lib/haptics'
 
 export default function RoomDetail() {
@@ -104,6 +105,9 @@ export default function RoomDetail() {
   const [roomChangeTenant, setRoomChangeTenant] = useState<Tenant | null>(null)
   const [roomChangeTarget, setRoomChangeTarget] = useState('')
   const [menuOpenTenantId, setMenuOpenTenantId] = useState<string | null>(null)
+  const checkoutDepositBalance = checkoutTenant
+    ? refundableDepositAmount(calculateTenantDepositBalance(bills, tenants, checkoutTenant.id))
+    : 0
 
   useEffect(() => {
     if (payConfirmBill) {
@@ -453,7 +457,8 @@ export default function RoomDetail() {
         isOpen={checkoutTenant !== null}
         onClose={() => setCheckoutTenant(null)}
         tenantName={checkoutTenant?.name || ''}
-        deposit={checkoutTenant?.deposit}
+        contractDeposit={checkoutTenant?.deposit}
+        depositBalance={checkoutDepositBalance}
         rentPaidEnd={(() => {
           if (!checkoutTenant) return undefined
           // 房租实际交到日 = 该租客已收(paid)房租账单中最大的覆盖期结束日
@@ -463,6 +468,10 @@ export default function RoomDetail() {
         })()}
         onConfirm={(refunds) => {
           if (!checkoutTenant) return
+          if (refunds.depositRefund > checkoutDepositBalance + 0.005) {
+            setAlertState({ title: '提示', message: `押金退还不能超过实际可退余额 ¥${checkoutDepositBalance.toFixed(2)}` })
+            return
+          }
           const checkoutDate = refunds.checkoutDate
           if (refunds.depositRefund > 0) {
             addBill({ roomId: roomId!, tenantId: checkoutTenant.id, amount: -refunds.depositRefund, type: 'deposit', status: 'refunded', direction: 'receivable', paidDate: checkoutDate, dueDate: checkoutDate, description: '退押金' })

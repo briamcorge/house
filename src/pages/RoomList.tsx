@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useStore } from '../store/useStore'
-import { RoomLabel, PaymentMethod } from '../types'
+import { RoomLabel, PaymentMethod, LandlordContract } from '../types'
 import { formatRoomLabel } from '../lib/utils'
 import { DraftBill } from '../utils/calculator'
+import { calculateLandlordDepositBalance, refundableDepositAmount } from '../utils/deposit'
 import RoomCard from '../components/RoomCard'
 import RoomModal from '../components/RoomModal'
 import TenantModal from '../components/TenantModal'
@@ -66,6 +67,26 @@ const [editContractPending, setEditContractPending] = useState<{
   paymentMethod: PaymentMethod
   paidCount: number
 } | null>(null)
+
+  const landlordCheckoutBalance = landlordCheckout
+    ? refundableDepositAmount(calculateLandlordDepositBalance(bills, landlordContracts, landlordCheckout.id))
+    : 0
+
+  const openLandlordCheckout = (contract: LandlordContract) => {
+    const actualBalance = refundableDepositAmount(
+      calculateLandlordDepositBalance(bills, landlordContracts, contract.id),
+    )
+    setMenuOpenContractId(null)
+    if (contract.deposit || actualBalance > 0) {
+      setLandlordCheckout({
+        id: contract.id,
+        name: contract.landlordName || '业主',
+        deposit: contract.deposit || 0,
+      })
+    } else {
+      setContractConfirm({ id: contract.id, action: 'terminate' })
+    }
+  }
 
   if (!property) {
     return (
@@ -162,7 +183,7 @@ const [editContractPending, setEditContractPending] = useState<{
                                   <button type="button" onClick={e => { e.stopPropagation(); setMenuOpenContractId(null); setRenewContractId(c.id) }} className="block w-full text-left px-3 py-1.5 text-xs text-blue-600 hover:bg-gray-50">续约</button>
                                 )}
                                 {c.status === 'active' ? (
-                                  <button type="button" onClick={e => { e.stopPropagation(); setMenuOpenContractId(null); if (c.deposit) setLandlordCheckout({ id: c.id, name: c.landlordName || '业主', deposit: c.deposit }); else setContractConfirm({ id: c.id, action: 'terminate' }) }} className="block w-full text-left px-3 py-1.5 text-xs text-orange-600 hover:bg-gray-50">退租</button>
+                                  <button type="button" onClick={e => { e.stopPropagation(); openLandlordCheckout(c) }} className="block w-full text-left px-3 py-1.5 text-xs text-orange-600 hover:bg-gray-50">退租</button>
                                 ) : !isRenewedContract(c) ? (
                                   <button type="button" onClick={e => { e.stopPropagation(); setMenuOpenContractId(null); restoreLandlordContract(c.id) }} className="block w-full text-left px-3 py-1.5 text-xs text-blue-600 hover:bg-gray-50">恢复</button>
                                 ) : null}
@@ -429,9 +450,14 @@ const [editContractPending, setEditContractPending] = useState<{
         isOpen={landlordCheckout !== null}
         onClose={() => setLandlordCheckout(null)}
         landlordName={landlordCheckout?.name || ''}
-        deposit={landlordCheckout?.deposit}
+        contractDeposit={landlordCheckout?.deposit}
+        depositBalance={landlordCheckoutBalance}
         onConfirm={(refunds) => {
           if (!landlordCheckout) return
+          if (refunds.depositRefund > landlordCheckoutBalance + 0.005) {
+            setAlertState({ title: '提示', message: `押金退还不能超过实际可退余额 ¥${landlordCheckoutBalance.toFixed(2)}` })
+            return
+          }
           const dt = refunds.checkoutDate
           const cid = landlordCheckout.id
           if (refunds.depositRefund > 0) {
@@ -460,11 +486,7 @@ const [editContractPending, setEditContractPending] = useState<{
         onCheckout={() => {
           const c = landlordContracts.find(c => c.id === detailContractId)
           if (!c) return
-          if (c.deposit) {
-            setLandlordCheckout({ id: c.id, name: c.landlordName || '业主', deposit: c.deposit })
-          } else {
-            setContractConfirm({ id: c.id, action: 'terminate' })
-          }
+          openLandlordCheckout(c)
         }}
         onDelete={() => { if (detailContractId) setContractConfirm({ id: detailContractId, action: 'delete' }) }}
         onAddBill={() => setAddBillContractId(detailContractId)}

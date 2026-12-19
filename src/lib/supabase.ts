@@ -4,6 +4,8 @@ import { pushSyncLog } from './sync-log'
 import { getLocalDeletionReceipt, getLocalUnpayReceipt } from './deletion-receipt'
 import { addDays360Str } from '../utils/calculator'
 import { resolveLegacyPenaltyContractId } from '../utils/landlord-contract'
+import { ensureCachedDataOwner, getAccountGeneration, getActiveAccountUserId, getCachedDataOwner, getTabScopedStorageKey, isAccountGenerationCurrent, isCurrentTabCacheTrustedForUser } from './account-cache'
+import { setCloudBase } from './cloud-base'
 
 let _supabase: SupabaseClient | null = null
 
@@ -117,73 +119,77 @@ export function onAuthChange(callback: (user: any) => void) {
   })
 }
 
-export type CloudDataResult = {
-  data: SupabaseData
-  updatedAt: string | null
-}
+export type CloudDataResult =
+  | { status: 'found'; data: SupabaseData; updatedAt: string | null }
+  | { status: 'empty' }
+  | { status: 'error'; message: string }
 
 // 加载云端数据
-export async function loadCloudData(): Promise<CloudDataResult | null> {  const sb = getSupabase()
+export async function loadCloudData(): Promise<CloudDataResult> {
+  const sb = getSupabase()
   if (!sb) {
     console.error('[loadCloudData] Supabase 未配置')
-    return null
+    return { status: 'error', message: '数据服务未配置' }
   }
 
-  const { data: { user }, error: userError } = await sb.auth.getUser()
-  if (userError || !user) {
-    console.error('[loadCloudData] 用户未登录:', userError || 'user is null')
-    return null
-  }
+  try {
+    const { data: { user }, error: userError } = await sb.auth.getUser()
+    if (userError || !user) {
+      console.error('[loadCloudData] 用户未登录:', userError || 'user is null')
+      return { status: 'error', message: '登录状态验证失败，请重新登录' }
+    }
 
-  console.log('[loadCloudData] 开始加载用户数据:', user.id)
+    console.log('[loadCloudData] 开始加载用户数据:', user.id)
 
-  const { data, error } = await sb
-    .from('user_data')
-    .select('data, updated_at')
-    .eq('user_id', user.id)
-    .maybeSingle()  // 使用 maybeSingle 代替 single，0 行时返回 null 而不是报错
+    const { data, error } = await sb
+      .from('user_data')
+      .select('data, updated_at')
+      .eq('user_id', user.id)
+      .maybeSingle()
 
-  if (error) {
-    console.error('[loadCloudData] 加载失败:', error)
-    console.error('[loadCloudData] 错误详情:', {
-      code: error.code,
-      message: error.message,
-      details: error.details,
-      hint: error.hint,
+    if (error) {
+      console.error('[loadCloudData] 加载失败:', error)
+      console.error('[loadCloudData] 错误详情:', {
+        code: error.code,
+        message: error.message,
+        details: error.details,
+        hint: error.hint,
+      })
+      return { status: 'error', message: '云端数据加载失败，请检查网络后重试' }
+    }
+
+    if (!data) {
+      console.log('[loadCloudData] 云端无数据 (data is null)')
+      return { status: 'empty' }
+    }
+
+    console.log('[loadCloudData] 原始响应:', {
+      hasData: !!data.data,
+      dataType: typeof data.data,
+      updated_at: data.updated_at,
     })
-    return null
-  }
-  
-  if (!data) {
-    console.log('[loadCloudData] 云端无数据 (data is null)')
-    return null
-  }
 
-  console.log('[loadCloudData] 原始响应:', {
-    hasData: !!data.data,
-    dataType: typeof data.data,
-    updated_at: data.updated_at,
-  })
+    const cloudData = data.data as SupabaseData
+    if (!cloudData || typeof cloudData !== 'object') {
+      console.error('[loadCloudData] 数据格式错误:', cloudData)
+      return { status: 'error', message: '云端数据格式异常，已停止自动加载' }
+    }
 
-  const cloudData = data.data as SupabaseData
-  
-  // 验证数据结构
-  if (!cloudData || typeof cloudData !== 'object') {
-    console.error('[loadCloudData] 数据格式错误:', cloudData)
-    return null
+    console.log('[loadCloudData] 加载成功:', {
+      properties: cloudData.properties?.length || 0,
+      rooms: cloudData.rooms?.length || 0,
+      tenants: cloudData.tenants?.length || 0,
+      bills: cloudData.bills?.length || 0,
+      landlordContracts: cloudData.landlordContracts?.length || 0,
+      profitRecords: cloudData.profitRecords?.length || 0,
+      trash: cloudData.trash?.length || 0,
+    })
+
+    return { status: 'found', data: cloudData, updatedAt: data.updated_at || null }
+  } catch (error) {
+    console.error('[loadCloudData] 加载异常:', error)
+    return { status: 'error', message: '云端数据加载失败，请检查网络后重试' }
   }
-
-  console.log('[loadCloudData] 加载成功:', {
-    properties: cloudData.properties?.length || 0,
-    rooms: cloudData.rooms?.length || 0,
-    tenants: cloudData.tenants?.length || 0,
-    bills: cloudData.bills?.length || 0,
-    landlordContracts: cloudData.landlordContracts?.length || 0,
-    profitRecords: cloudData.profitRecords?.length || 0,
-    trash: cloudData.trash?.length || 0,
-  })
-  
-  return { data: cloudData, updatedAt: data.updated_at || null }
 }
 
 /**
@@ -348,12 +354,34 @@ export interface SaveCloudOptions {
   skipPushGate?: boolean
 }
 
+interface SaveSessionSnapshot {
+  userId: string | null
+  generation: number
+}
+
 export function saveCloudData(syncData: SupabaseData, maxRetries = 1, options?: SaveCloudOptions): Promise<boolean> {
-  const run = () => saveCloudDataInner(syncData, maxRetries, options)
+  // 必须在「入队时」记录账号会话；若等队列轮到才读，旧账号排队任务可能误认成新账号。
+  const session: SaveSessionSnapshot = {
+    userId: getActiveAccountUserId(),
+    generation: getAccountGeneration(),
+  }
+  const run = () => saveCloudDataInner(syncData, maxRetries, options, session)
   // 上一笔无论成败都排在其后（then(run, run)），队列永不断链
   const next = _cloudWriteChain.then(run, run)
   _cloudWriteChain = next.catch(() => undefined)
   return next
+}
+
+function emptyCloudData(): SupabaseData {
+  return {
+    properties: [],
+    rooms: [],
+    tenants: [],
+    bills: [],
+    landlordContracts: [],
+    profitRecords: [],
+    trash: [],
+  }
 }
 
 // ============================================================================
@@ -580,7 +608,7 @@ export class PushGateBlockedError extends Error {
 // 现在写入带版本条件：只有「我读到的云端版本」仍是当前版本才允许覆盖，否则拒绝并提示。
 // 版本 = 服务端 updated_at（DB trigger 强制服务器时钟，见 sql/2026-09-06_updated_at_trigger.sql）。
 // ⚠️ 只在「加载结果被采用」和「自己写入成功」时更新；不持久化——刷新后先加载再写。
-// ⚠️ 未知版本时退回原来的无条件 upsert（首次上传、云端无数据、加载失败），行为与旧版一致。
+// ⚠️ 未知版本时只允许 insert 创建缺失行；行已存在则报版本冲突，绝不覆盖。
 let _cloudVersion: string | null = null
 
 export function setCloudVersion(v: string | null) { _cloudVersion = v }
@@ -594,8 +622,8 @@ export class CloudVersionConflictError extends Error {
 }
 
 /**
- * 写云端 user_data：有版本走 CAS，无版本退回整档 upsert。
- * 独立成函数便于单测（传入 stub client），调用方语义不变（失败返 error，冲突返 conflict）。
+ * 写云端 user_data：有版本走 CAS；版本未知时只允许创建不存在的行。
+ * H2：未知版本绝不再无条件 upsert，避免加载失败后的陈旧缓存整档覆盖已有云端数据。
  */
 export async function writeUserData(
   sb: any,
@@ -605,13 +633,21 @@ export async function writeUserData(
   expectedVersion: string | null,
 ): Promise<{ status: 'ok'; updatedAt: string | null } | { status: 'conflict' } | { status: 'error'; error?: any }> {
   if (!expectedVersion) {
-    const { error } = await sb.from('user_data').upsert({
+    const { data, error } = await sb.from('user_data').insert({
       user_id: userId,
       data: syncData,
       updated_at: new Date().toISOString(),
       last_writer: lastWriter,
-    }, { onConflict: 'user_id' })
-    return error ? { status: 'error', error } : { status: 'ok', updatedAt: null }
+    }).select('updated_at')
+    if (error) {
+      return String(error.code || '') === '23505'
+        ? { status: 'conflict' }
+        : { status: 'error', error }
+    }
+    return {
+      status: 'ok',
+      updatedAt: data?.[0]?.updated_at ? String(data[0].updated_at) : null,
+    }
   }
   const { data, error } = await sb
     .from('user_data')
@@ -632,16 +668,21 @@ export async function writeUserData(
 export const LOCAL_SNAPSHOT_KEY = 'property-manager-snapshot'
 const SNAPSHOT_MIN_INTERVAL_MS = 3 * 60 * 1000
 
+export function getLocalSnapshotKey(): string {
+  return getTabScopedStorageKey(LOCAL_SNAPSHOT_KEY)
+}
+
 export function writeLocalSnapshot(syncData: any): void {
   try {
-    const cur = localStorage.getItem(LOCAL_SNAPSHOT_KEY)
+    const snapshotKey = getLocalSnapshotKey()
+    const cur = localStorage.getItem(snapshotKey)
     if (cur) {
       const parsed = JSON.parse(cur)
       const lastAt = Number(parsed?.savedAt) || 0
       if (Date.now() - lastAt < SNAPSHOT_MIN_INTERVAL_MS) return
     }
     const payload = JSON.stringify({ savedAt: Date.now(), data: syncData })
-    localStorage.setItem(LOCAL_SNAPSHOT_KEY, payload)
+    localStorage.setItem(snapshotKey, payload)
     pushSyncLog('local_snapshot_ok', `本地快照已更新（${Math.round(payload.length / 1024)} KB）`)
   } catch (e) {
     // 配额不足/隐私模式：静默降级，绝不能影响正常保存
@@ -656,10 +697,28 @@ export function writeLocalSnapshot(syncData: any): void {
 // 实际保存实现（仅供 saveCloudData 链内调用，勿直接使用）
 // maxRetries 默认 1：getUser 内部（auth-js）对 AuthRetryableFetchError 已有指数退避重试，
 // 外层再重试会放大最坏耗时，故只保留 1 次尝试（2026-09-05 Oracle 审查修复）。
-async function saveCloudDataInner(syncData: SupabaseData, maxRetries = 1, options?: SaveCloudOptions): Promise<boolean> {
+async function saveCloudDataInner(
+  syncData: SupabaseData,
+  maxRetries = 1,
+  options: SaveCloudOptions | undefined,
+  session: SaveSessionSnapshot,
+): Promise<boolean> {
   const sb = getSupabase()
   if (!sb) {
     console.error('[saveCloudData] Supabase 未配置')
+    return false
+  }
+
+  const sessionCurrent = (resolvedUserId?: string) =>
+    session.userId !== null &&
+    getActiveAccountUserId() === session.userId &&
+    isAccountGenerationCurrent(session.userId, session.generation) &&
+    getCachedDataOwner() === session.userId &&
+    isCurrentTabCacheTrustedForUser(session.userId) &&
+    (!resolvedUserId || resolvedUserId === session.userId)
+
+  if (!sessionCurrent()) {
+    console.warn('[saveCloudData] 账号会话已切换，放弃排队中的旧账号保存')
     return false
   }
 
@@ -671,11 +730,21 @@ async function saveCloudDataInner(syncData: SupabaseData, maxRetries = 1, option
     const result = await sb.auth.getUser()
     user = result.data?.user
     userError = result.error
+
+    if (!sessionCurrent()) {
+      console.warn('[saveCloudData] 获取登录态期间账号会话已切换，放弃旧账号保存')
+      return false
+    }
     
     if (user) break
     
     console.warn(`[saveCloudData] 第 ${i + 1} 次尝试获取用户失败，等待 500ms...`)
     await new Promise(resolve => setTimeout(resolve, 500))
+  }
+
+  if (!sessionCurrent()) {
+    console.warn('[saveCloudData] 等待登录态期间账号会话已切换，放弃旧账号保存')
+    return false
   }
   
   if (userError || !user) {
@@ -694,6 +763,11 @@ async function saveCloudDataInner(syncData: SupabaseData, maxRetries = 1, option
     if (isAuthError) {
       window.dispatchEvent(new CustomEvent('auth-session-expired'))
     }
+    return false
+  }
+
+  if (!sessionCurrent(user.id)) {
+    console.error('[saveCloudData] 登录用户或缓存归属与会话不一致，拒绝上传:', user.id)
     return false
   }
 
@@ -716,14 +790,26 @@ async function saveCloudDataInner(syncData: SupabaseData, maxRetries = 1, option
   if (!options?.skipPushGate) {
     const summaryStale = !_cloudSummary || Date.now() - _cloudSummary.at > SUMMARY_FRESH_MS
     if (summaryStale) {
-      try {
-        const { data: cur } = await sb.from('user_data').select('data').eq('user_id', user.id).maybeSingle()
-        // 云端原文先归一化再当基线（2026-10-10 口径统一，与加载路径一致；
-        // 归一化会合法清理退租遗留账单等，用原文会自我误拦）
-        if (cur?.data) setCloudSummaryFromCloud(cur.data as SupabaseData)
-      } catch (e) {
-        console.warn('[cloudGuard] 回读云端摘要失败，本次跳过闸门:', e)
+      const { data: cur, error: curError } = await sb
+        .from('user_data')
+        .select('data')
+        .eq('user_id', user.id)
+        .maybeSingle()
+      if (!sessionCurrent(user.id)) {
+        console.warn('[saveCloudData] 回读云端期间账号会话已切换，放弃旧账号保存')
+        return false
       }
+      if (curError) {
+        // H2：无法核验云端基线时硬拦，不能“回读失败就跳过闸门”
+        throw new PushGateBlockedError(
+          '无法核验云端数据，本次上传已取消',
+          [`读取云端基线失败：${curError.message || '未知错误'}`],
+        )
+      }
+      // 云端原文先归一化再当基线（2026-10-10 口径统一，与加载路径一致；
+      // 归一化会合法清理退租遗留账单等，用原文会自我误拦）
+      if (cur?.data) setCloudSummaryFromCloud(cur.data as SupabaseData)
+      else setCloudSummary(emptyCloudData())
     }
     const gate = checkPushGate(syncData)
     if (gate.blocked) {
@@ -732,17 +818,21 @@ async function saveCloudDataInner(syncData: SupabaseData, maxRetries = 1, option
     }
   }
 
+  if (!sessionCurrent(user.id)) return false
+
   // 条件写（CAS，2026-12-09）：已知云端版本时，只有版本没变才允许覆盖；
-  // 未知版本（首次上传/从未加载成功）退回整档 upsert，与旧行为完全一致。
+  // 未知版本只允许 insert 创建缺失的行，绝不整档 upsert。
   const expectedVersion = _cloudVersion
   const write = await writeUserData(sb, user.id, syncData, lastWriter, expectedVersion)
 
   if (write.status === 'error') {
+    if (!sessionCurrent(user.id)) return false
     console.error('[saveCloudData] 保存失败:', write.error)
     return false
   }
 
   if (write.status === 'conflict') {
+    if (!sessionCurrent(user.id)) return false
     // 0 行 = 云端版本已变（或被删行）。不猜、不重试：交给 UI 提示重新加载。
     // ⚠️ 有一种良性误报：上次写入已落库但响应丢了，重试时会撞到「版本已变」。
     // 这里不做 last_writer 自证（管理员恢复数据时该列不会变，会误判成自己写的 → 静默丢改动），
@@ -751,8 +841,11 @@ async function saveCloudDataInner(syncData: SupabaseData, maxRetries = 1, option
     throw new CloudVersionConflictError()
   }
 
-  // 立刻记下新版本：万一后面的验证读失败，下次保存也不会误判成冲突
-  if (write.updatedAt) _cloudVersion = write.updatedAt
+  // 写请求可能已按旧账号 JWT 落到旧账号云端；切换账号后不得再污染共享本地状态
+  if (!sessionCurrent(user.id)) return false
+
+  // 新版本先在局部缓存；验证期间若账号切换，不能把旧账号版本写进新账号会话
+  let resolvedVersion = write.updatedAt || null
 
   console.log('[saveCloudData] 保存成功:', { cas: !!expectedVersion })
   
@@ -765,13 +858,16 @@ async function saveCloudDataInner(syncData: SupabaseData, maxRetries = 1, option
     .single()
   
   if (verifyError) {
+    if (!sessionCurrent(user.id)) return false
+    if (resolvedVersion) _cloudVersion = resolvedVersion
     console.error('[saveCloudData] 验证失败:', verifyError)
     return false
   }
+  if (!sessionCurrent(user.id)) return false
   
   if (verifyData) {
-    // 版本以服务端返回值为准（upsert 分支只有这里能拿到新版本）
-    if (verifyData.updated_at) _cloudVersion = String(verifyData.updated_at)
+    // 版本以服务端返回值为准
+    if (verifyData.updated_at) resolvedVersion = String(verifyData.updated_at)
     const savedData = verifyData.data as SupabaseData
     console.log('[saveCloudData] ✅ 验证成功:', {
       properties: savedData.properties.length,
@@ -781,8 +877,11 @@ async function saveCloudDataInner(syncData: SupabaseData, maxRetries = 1, option
       updated_at: verifyData.updated_at,
     })
   }
+  if (resolvedVersion) _cloudVersion = resolvedVersion
 
   // 保存成功 → 刷新云端摘要基线（闸门下次比对用），并写一份本地快照兜底
+  ensureCachedDataOwner(user.id)
+  if (resolvedVersion) setCloudBase(user.id, { exists: true, version: resolvedVersion })
   setCloudSummary(syncData)
   writeLocalSnapshot(syncData)
 
@@ -798,17 +897,25 @@ async function saveCloudDataInner(syncData: SupabaseData, maxRetries = 1, option
 // 加载时若标记比云端 updated_at 新 → 禁止云端旧数据覆盖本地（保留本地并推云），
 // 这是 8-28 / 9-03 两次事故（云端旧覆盖本地新）的放大器修复。
 export const LOCAL_DIRTY_KEY = 'property-manager-dirty-at'
+let _localDirtyRevision = 0
+
+export function getLocalDirtyRevision(): number { return _localDirtyRevision }
+
+export function getLocalDirtyKey(): string {
+  return getTabScopedStorageKey(LOCAL_DIRTY_KEY)
+}
 
 export function getLocalDirtyAt(): string | null {
-  try { return localStorage.getItem(LOCAL_DIRTY_KEY) } catch { return null }
+  try { return localStorage.getItem(getLocalDirtyKey()) } catch { return null }
 }
 
 export function setLocalDirtyAt() {
-  try { localStorage.setItem(LOCAL_DIRTY_KEY, new Date().toISOString()) } catch { /* ignore */ }
+  _localDirtyRevision += 1
+  try { localStorage.setItem(getLocalDirtyKey(), new Date().toISOString()) } catch { /* ignore */ }
 }
 
 export function clearLocalDirty() {
-  try { localStorage.removeItem(LOCAL_DIRTY_KEY) } catch { /* ignore */ }
+  try { localStorage.removeItem(getLocalDirtyKey()) } catch { /* ignore */ }
 }
 
 /**

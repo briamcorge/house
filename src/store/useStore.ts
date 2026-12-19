@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
+import { createJSONStorage, persist } from 'zustand/middleware'
 import { Property, Room, Tenant, Bill, LandlordContract, TrashItem, TrashType, ProfitRecord, AuditLogEntry } from '../types'
 import { DraftBill } from '../utils/calculator'
 import { triggerCloudSave } from '../lib/cloud-sync-context'
@@ -9,6 +9,8 @@ import { findSplitRemainder, mergeSplitBack, findOverlappingActiveBill } from '.
 import { formatRoomLabel, todayLocal } from '../lib/utils'
 import { getCurrentRoute } from '../lib/bug-report/route'
 import { LANDLORD_PENALTY_DESC, resolveLegacyPenaltyContractId } from '../utils/landlord-contract'
+import { hasPayableAssociationChanged, isLandlordContractForProperty } from '../utils/bill-form'
+import { getActiveAccountUserId, isCurrentTabCacheTrustedForUser, getTabScopedStorageKey } from '../lib/account-cache'
 
 interface AppStore {
   properties: Property[]
@@ -129,6 +131,13 @@ export const useStore = create<AppStore>()(
         replace?: boolean
       ) => boolean
       const set = ((fn) => {
+        const activeAccountUserId = getActiveAccountUserId()
+        if (activeAccountUserId && !isCurrentTabCacheTrustedForUser(activeAccountUserId)) {
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('app-account-changed'))
+          }
+          return false
+        }
         const brokenAt = getCloudSyncBrokenAt()
         if (
           (typeof navigator !== 'undefined' && navigator.onLine === false) ||
@@ -437,8 +446,12 @@ export const useStore = create<AppStore>()(
           auditLogs: recordLog(state, 'update', 'tenant', id, `续约至${newEndDate}`),
         })),
 
-      addBill: (bill) =>
-        set((state) => {
+      addBill: (bill) => {
+        const state = get()
+        if (bill.direction === 'payable' && !isLandlordContractForProperty(bill.landlordContractId, bill.propertyId, state.landlordContracts)) {
+          return false
+        }
+        return set((state) => {
           const now = new Date().toISOString()
           const id = createId()
           // 收款时刻：建单即为已收/已退（退租退款、手工补录）时就是此刻
@@ -447,10 +460,22 @@ export const useStore = create<AppStore>()(
             bills: [...state.bills, { ...bill, id, paidAt, createdAt: now } as Bill],
             auditLogs: recordLog(state, 'create', 'bill', id, `¥${bill.amount} ${bill.type}`),
           }
-        }),
+        })
+      },
 
-      updateBill: (id, bill) =>
-        set((state) => {
+      updateBill: (id, bill) => {
+        const before = get()
+        const beforeBill = before.bills.find(b => b.id === id)
+        const nextDirection = bill.direction ?? beforeBill?.direction
+        const nextPropertyId = Object.prototype.hasOwnProperty.call(bill, 'propertyId') ? bill.propertyId : beforeBill?.propertyId
+        const nextContractId = Object.prototype.hasOwnProperty.call(bill, 'landlordContractId') ? bill.landlordContractId : beforeBill?.landlordContractId
+        if (nextDirection === 'payable') {
+          const associationChanged = hasPayableAssociationChanged(beforeBill, 'payable', nextPropertyId, nextContractId)
+          if (associationChanged && !isLandlordContractForProperty(nextContractId, nextPropertyId, before.landlordContracts)) {
+            return false
+          }
+        }
+        return set((state) => {
           const current = state.bills.find(b => b.id === id)
           // 2026-10-10（第 3 项）：已收账单改回未收/逾期（撤回收款、纠错）是合法操作——
           // 登记"撤回收款回执"，让推送闸门规则②放行这次付款回退（只豁免该 id 的付款回退，
@@ -498,7 +523,8 @@ export const useStore = create<AppStore>()(
             ),
             auditLogs: recordLog(state, 'update', 'bill', id, current ? `¥${current.amount}` : ''),
           }
-        }),
+        })
+      },
 
       // 部分收款必须原子：改成两次 set 时，若第二次被写入闸门/离线拦下，
       // 原账单已经变小、却没有对应的已收账单 → 钱凭空消失（2026-11-28 审计发现）。
@@ -904,6 +930,15 @@ export const useStore = create<AppStore>()(
   },
   {
     name: 'property-manager-data',
+    storage: createJSONStorage(() => ({
+      getItem: (name) => typeof localStorage === 'undefined' ? null : localStorage.getItem(getTabScopedStorageKey(name)),
+      setItem: (name, value) => {
+        if (typeof localStorage !== 'undefined') localStorage.setItem(getTabScopedStorageKey(name), value)
+      },
+      removeItem: (name) => {
+        if (typeof localStorage !== 'undefined') localStorage.removeItem(getTabScopedStorageKey(name))
+      },
+    })),
     version: 9,
     onRehydrateStorage: () => () => { hydrated = true },
     migrate: (persistedState: unknown, version: number) => {

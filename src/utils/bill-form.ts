@@ -1,6 +1,32 @@
 import type { Bill, BillDirection } from '../types'
 import { LANDLORD_PENALTY_DESC } from './landlord-contract'
 
+/** 应付账单的业主合同若已指定，必须确实属于同一房源。 */
+export function isLandlordContractForProperty(
+  contractId: string | undefined,
+  propertyId: string | undefined,
+  contracts: Array<{ id: string; propertyId: string }>,
+): boolean {
+  if (!contractId) return true
+  if (!propertyId) return false
+  return contracts.some((contract) => contract.id === contractId && contract.propertyId === propertyId)
+}
+
+/** 仅当新建或应付账单的方向/房源/合同归属确实发生变化时，才需要重新做归属校验。 */
+export function hasPayableAssociationChanged(
+  editingBill: Bill | undefined,
+  direction: BillDirection,
+  propertyId: string | undefined,
+  landlordContractId: string | undefined,
+): boolean {
+  if (!editingBill) return true
+  return (
+    direction !== editingBill.direction ||
+    (propertyId || '') !== (editingBill.propertyId || '') ||
+    (landlordContractId || '') !== (editingBill.landlordContractId || '')
+  )
+}
+
 /** 编辑已有且原本就没有房间/租客的应收「业主违约金」时，允许保持为空（不强迫挂房间/租客） */
 export function canOmitRoomAndTenantForPenaltyEdit(
   editingBill: Bill | undefined,

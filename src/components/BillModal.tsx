@@ -3,7 +3,7 @@ import { Bill, Property, Tenant, Room, BillDirection, LandlordContract } from '.
 import { X, Home, User, DollarSign, Calendar, FileText, Check, ChevronDown } from 'lucide-react'
 import { formatDate, repeatDueDate } from '../utils/calculator'
 import { formatRoomLabel } from '../lib/utils'
-import { buildBillBaseData, canOmitRoomAndTenantForPenaltyEdit } from '../utils/bill-form'
+import { buildBillBaseData, canOmitRoomAndTenantForPenaltyEdit, hasPayableAssociationChanged, isLandlordContractForProperty } from '../utils/bill-form'
 import WheelDatePicker from './WheelDatePicker'
 
 interface BillModalProps {
@@ -168,6 +168,15 @@ export default function BillModal({ isOpen, onClose, onSave, properties, rooms, 
 
     if (status === 'paid' && !paidDate) {
       showError(setError, '请选择实际付款/收款日期')
+      return
+    }
+
+    if (
+      direction === 'payable' &&
+      hasPayableAssociationChanged(editingBill, direction, propertyId, landlordContractId) &&
+      !isLandlordContractForProperty(landlordContractId, propertyId, landlordContracts || [])
+    ) {
+      showError(setError, '所选业主合同不属于当前房源，请重新选择合同或改为“不归属”')
       return
     }
 
@@ -523,6 +532,7 @@ export default function BillModal({ isOpen, onClose, onSave, properties, rooms, 
                   type="button"
                   onClick={() => {
                     setPropertyId(p.id)
+                    setLandlordContractId(prev => isLandlordContractForProperty(prev, p.id, landlordContracts || []) ? prev : '')
                     setShowPropPickerForBill(false)
                   }}
                   className={`w-full px-4 py-3 text-left border-b border-gray-50 flex items-center justify-between ${isSelected ? 'bg-blue-100 text-blue-700' : 'active:bg-gray-50'}`}

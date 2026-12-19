@@ -11,8 +11,10 @@
 //
 // 仅存本机，不上云、不进 Zustand persist；读写失败一律静默（同 sync-log.ts 模式）。
 
-const DELETED_KEY = 'property-manager-deleted-ids' // 删除回执
-const UNPAID_KEY = 'property-manager-unpaid-ids'   // 撤回收款回执
+import { getTabScopedStorageKey } from './account-cache'
+
+const DELETED_KEY = getTabScopedStorageKey('property-manager-deleted-ids') // 删除回执（按标签页隔离）
+const UNPAID_KEY = getTabScopedStorageKey('property-manager-unpaid-ids')   // 撤回收款回执（按标签页隔离）
 const MAX_RECEIPT = 2000
 
 function recordIds(key: string, ids: (string | undefined | null)[]) {

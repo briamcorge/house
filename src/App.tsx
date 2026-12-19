@@ -5,12 +5,13 @@ import { LAST_ROUTE_KEY, isSessionResume } from "./lib/app-lifecycle";
 import { getCurrentRoute } from "./lib/bug-report/route";
 import { AlertTriangle, X, Lock, Loader2, Eye, EyeOff, CheckCircle2 } from "lucide-react";
 import { useAuth } from "./lib/auth-context";
-import { useStore, setCloudSyncBroken } from "./store/useStore";
+import { useStore } from "./store/useStore";
 import { isSupabaseConfigured, getSupabase, updatePassword, getUserDisabledStatus, clearLocalDirty } from "./lib/supabase";
-import { skipNextCloudSave, setDeviceLockWriteFailed, isDeviceLockWriteFailed, useCloudSync, beginCloudLoad, applyCloudLoad, requestSaveRetry, markCloudAuthoritative, isCloudAuthoritative } from "./lib/cloud-sync-context";
+import { skipNextCloudSave, setDeviceLockWriteFailed, isDeviceLockWriteFailed, useCloudSync, isCloudAuthoritative } from "./lib/cloud-sync-context";
 import { todayLocal } from "./lib/utils";
 import { pushAuthDiag, listSbSessionKeys, scanAuthSnapshot } from "./lib/auth-diag";
 import { clearAllLocalReceipts } from "./lib/deletion-receipt";
+import { getTabScopedStorageKey } from "./lib/account-cache";
 import Home from "./pages/Home";
 import Properties from "./pages/Properties";
 import RoomList from "./pages/RoomList";
@@ -107,7 +108,7 @@ function StorageWarning() {
 
   const checkStorage = useCallback(() => {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY)
+      const raw = localStorage.getItem(getTabScopedStorageKey(STORAGE_KEY))
       if (!raw) return
       const bytes = new Blob([raw]).size
       setUsage(bytes)
@@ -498,67 +499,8 @@ export default function App() {
       // 登录成功后跳转首页。冷启动恢复会话不跳（authReady 为 true 才说明不是冷启动），
       // 否则会覆盖 APK 冷启动恢复的页面。
       if (authReady) setJustLoggedIn(true)
-      // 数据冲突策略（云端优先）：本地有数据时先查云端——
-      // 云端有数据 → 用云端覆盖本地（云端视为同步源）
-      // 云端无数据 → 本地数据上传到云端（首次使用/云端被清）
-      // 查询失败 → 不覆盖任何一方（本地数据保留，等待后续自动保存）
-      const state = useStore.getState()
-      const hasLocalData = state.properties.length > 0 || state.tenants.length > 0 || state.bills.length > 0
-      if (hasLocalData) {
-        import('./lib/supabase').then(async ({ hasCloudData, loadCloudData, saveCloudData, getLocalDirtyAt, clearLocalDirty }) => {
-          try {
-            const cloudExists = await hasCloudData()
-            const latest = useStore.getState()
-            if (cloudExists === null) {
-              // 查询失败（网络等）：不动任何数据，避免误覆盖
-              console.warn('登录后云端数据检查失败，跳过覆盖')
-              return
-            }
-            if (cloudExists) {
-              // 云端优先：拉取并用 applyCloudLoad 统一入口应用（2026-09-06 二阶段修复）——
-              // 与 provider loadNow 共享全局应用代际：更晚发起的加载开始时本次结果整体作废，
-              // 陈旧快照不再可能晚落地覆盖本地/误清 dirty；dirty 保护也在 apply 内统一判定。
-              const token = beginCloudLoad()
-              const result = await loadCloudData()
-              const outcome = applyCloudLoad(token, result)
-              if (outcome === 'kept-local') {
-                console.warn('登录后跳过云端覆盖：本地有比云端新的未同步数据（保留本地，provider 将自动同步）:', { dirtyAt: getLocalDirtyAt(), cloudUpdatedAt: result?.updatedAt })
-              } else if (outcome === 'stale') {
-                console.warn('登录后云端加载结果作废：已有更新的应用代际开始')
-              }
-            } else {
-              // 云端无数据 → 本地上传（云端优先的例外：云端为空；saveCloudData 走全局写锁队列，
-              // 不会与 provider 保存并发交错落库）
-              const ok = await saveCloudData({
-                properties: latest.properties,
-                rooms: latest.rooms,
-                tenants: latest.tenants,
-                bills: latest.bills,
-                landlordContracts: latest.landlordContracts,
-                profitRecords: latest.profitRecords,
-                trash: latest.trash,
-              })
-              // A1（2026-09-06）：整文档已入云，上传成功即清除「未同步」标记
-              if (ok) {
-                clearLocalDirty()
-                // 冷启动播种成功 → 本地文档已成为云端文档，建立本会话权威（放行 checkOverdue 等自动派生写入）
-                markCloudAuthoritative()
-              } else {
-                // 首传失败不再静默（2026-09-06 二阶段修复）：置 broken 挡业务写入 + 红横幅提示
-                // + 10 秒自动重试（doSave 正规管道：带设备锁校验/成功清标记/失败继续重试）
-                console.error('登录后首次上传云端失败，已启用重试')
-                setCloudSyncBroken(Date.now())
-                requestSaveRetry()
-              }
-            }
-          } catch (err) {
-            console.error('登录后数据同步失败:', err)
-            setCloudSyncBroken(Date.now())
-            requestSaveRetry()
-          }
-        })
-      }
-      // 本地无数据时，CloudSyncProvider 会自动从云端加载
+      // 登录后的缓存归属校验、云端加载与首次上传统一由 CloudSyncProvider 处理，
+      // 避免 App 与 Provider 两条并发加载链路绕过账号隔离。
       // 操作日志
       useStore.setState((s) => ({ auditLogs: [...s.auditLogs, { id: Date.now().toString(), timestamp: new Date().toISOString(), action: 'create', entity: 'auth', details: `${currentUser.email} 登录`, page: getCurrentRoute(), createdAt: new Date().toISOString() }] }))
     }

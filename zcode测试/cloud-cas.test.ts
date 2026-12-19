@@ -25,7 +25,7 @@ import { writeUserData } from '../src/lib/supabase'
 //
 // 背景：写入原本是整档 upsert（后落库者胜），陈旧设备能把新数据覆盖掉（10-09 事故同型）。
 // 现在已知云端版本时改走「带 updated_at 条件的 update」：0 行 = 版本已变 = 拒绝覆盖。
-// 未知版本（首次上传 / 云端无数据 / 加载失败）仍退回整档 upsert，与旧行为一致。
+// 未知版本只允许 insert 创建缺失行；若行已存在（唯一键冲突）则报冲突，绝不无条件覆盖。
 // 机制已在真实后端验证：正确版本 → 1 行；旧版本 → 0 行。
 // ============================================================================
 
@@ -37,7 +37,7 @@ const V1 = '2026-12-09T05:51:00.204525+00:00'
 const V2 = '2026-12-09T05:57:38.802007+00:00'
 
 /** 极简 supabase client 桩：记录调用顺序，按需返回结果 */
-function stubSb(behave: { rows?: any[]; updateError?: any; upsertError?: any }) {
+function stubSb(behave: { rows?: any[]; updateError?: any; insertRows?: any[]; insertError?: any }) {
   const calls: any[] = []
   const chain: any = {
     eq(col: string, val: any) { calls.push(['eq', col, val]); return chain },
@@ -54,7 +54,19 @@ function stubSb(behave: { rows?: any[]; updateError?: any; upsertError?: any }) 
         update(payload: any) { calls.push(['update', payload]); return chain },
         upsert(payload: any, opts: any) {
           calls.push(['upsert', payload, opts])
-          return Promise.resolve({ data: null, error: behave.upsertError ?? null })
+          return Promise.resolve({ data: null, error: behave.insertError ?? null })
+        },
+        insert(payload: any) {
+          calls.push(['insert', payload])
+          return {
+            select(col: string) {
+              calls.push(['select', col])
+              return Promise.resolve({
+                data: behave.insertError ? null : (behave.insertRows ?? []),
+                error: behave.insertError ?? null,
+              })
+            },
+          }
         },
       }
     },
@@ -85,18 +97,25 @@ describe('CAS：已知版本 → 带版本条件更新', () => {
   })
 })
 
-describe('CAS：未知版本 → 退回整档 upsert（旧行为不变）', () => {
-  it('无版本时走 upsert，不调用 update', async () => {
-    const sb = stubSb({})
+describe('CAS：未知版本 → 仅 insert（H2 禁止无条件整档覆盖）', () => {
+  it('无版本时走 insert，不调用 upsert/update，并带回服务端版本', async () => {
+    const sb = stubSb({ insertRows: [{ updated_at: V2 }] })
     const r = await writeUserData(sb, 'u-1', DATA, 'device-1', null)
-    expect(r).toEqual({ status: 'ok', updatedAt: null })
+    expect(r).toEqual({ status: 'ok', updatedAt: V2 })
     expect(sb.calls).toContainEqual(['from', 'user_data'])
-    expect(sb.calls.some(c => c[0] === 'upsert')).toBe(true)
+    expect(sb.calls.some(c => c[0] === 'insert')).toBe(true)
+    expect(sb.calls.some(c => c[0] === 'upsert')).toBe(false)
     expect(sb.calls.some(c => c[0] === 'update')).toBe(false)
   })
 
-  it('upsert 失败 → error', async () => {
-    const sb = stubSb({ upsertError: { message: 'rls' } })
+  it('行已存在（23505）→ conflict，不能覆盖云端', async () => {
+    const sb = stubSb({ insertError: { code: '23505', message: 'duplicate key' } })
+    const r = await writeUserData(sb, 'u-1', DATA, null, null)
+    expect(r).toEqual({ status: 'conflict' })
+  })
+
+  it('insert 其它失败 → error', async () => {
+    const sb = stubSb({ insertError: { code: '42501', message: 'rls' } })
     const r = await writeUserData(sb, 'u-1', DATA, null, null)
     expect(r.status).toBe('error')
   })

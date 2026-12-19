@@ -1,12 +1,15 @@
 import { useState , useEffect, useRef } from 'react'
 import { X, DollarSign, Calendar } from 'lucide-react'
 import WheelDatePicker from './WheelDatePicker'
+import { refundableDepositAmount } from '../utils/deposit'
 
 interface LandlordCheckoutModalProps {
   isOpen: boolean
   onClose: () => void
   landlordName: string
-  deposit?: number
+  contractDeposit?: number
+  /** 按已付/已退押金账单计算出的实际可退余额 */
+  depositBalance: number
   onConfirm: (refunds: { depositRefund: number; penalty: number; checkoutDate: string; rentRefund: number; rentRefundStart: string; rentRefundEnd: string }) => void
 }
 
@@ -15,8 +18,9 @@ function todayStr() {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')
 }
 
-export default function LandlordCheckoutModal({ isOpen, onClose, landlordName, deposit, onConfirm }: LandlordCheckoutModalProps) {
-  const [depositRefund, setDepositRefund] = useState(deposit?.toString() || '0')
+export default function LandlordCheckoutModal({ isOpen, onClose, landlordName, contractDeposit, depositBalance, onConfirm }: LandlordCheckoutModalProps) {
+  const refundableDeposit = refundableDepositAmount(depositBalance)
+  const [depositRefund, setDepositRefund] = useState(refundableDeposit > 0 ? refundableDeposit.toString() : '0')
   const [penalty, setPenalty] = useState('0')
   const [checkoutDate, setCheckoutDate] = useState(todayStr())
   const [rentRefund, setRentRefund] = useState('0')
@@ -39,7 +43,7 @@ export default function LandlordCheckoutModal({ isOpen, onClose, landlordName, d
   // 用户只点「确认退租并结算」不改字段时，泄漏的违约金/退还租金会真的生成错误账单。
   useEffect(() => {
     if (isOpen) {
-      setDepositRefund(deposit?.toString() || '0')
+      setDepositRefund(refundableDeposit > 0 ? refundableDeposit.toString() : '0')
       setPenalty('0')
       setCheckoutDate(todayStr())
       setRentRefund('0')
@@ -47,7 +51,7 @@ export default function LandlordCheckoutModal({ isOpen, onClose, landlordName, d
       setRentRefundEnd('')
       setError('')
     }
-  }, [isOpen, landlordName, deposit])
+  }, [isOpen, landlordName, refundableDeposit])
 
   const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => () => { if (errorTimerRef.current) clearTimeout(errorTimerRef.current) }, [])
@@ -92,8 +96,11 @@ export default function LandlordCheckoutModal({ isOpen, onClose, landlordName, d
               <DollarSign className="w-4 h-4 inline mr-1" />
               退还押金
             </label>
-            <input type="number" value={depositRefund} onChange={e => setDepositRefund(e.target.value)} min="0" className="w-full px-4 py-3 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
-            {deposit && <p className="text-xs text-gray-400 mt-1">原押金 ¥{deposit}</p>}
+            <input type="number" value={depositRefund} onChange={e => setDepositRefund(e.target.value)} min="0" max={refundableDeposit} className="w-full px-4 py-3 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            <p className="text-xs text-gray-400 mt-1">
+              实际可退 ¥{refundableDeposit.toFixed(2)}
+              {typeof contractDeposit === 'number' && contractDeposit > 0 ? ` · 合同押金 ¥${contractDeposit}` : ''}
+            </p>
           </div>
 
           <div>
@@ -146,12 +153,16 @@ export default function LandlordCheckoutModal({ isOpen, onClose, landlordName, d
                 showError('请选择退租日期')
                 return
               }
-              if (isNaN(d) || isNaN(p) || isNaN(r)) {
+              if (!Number.isFinite(d) || !Number.isFinite(p) || !Number.isFinite(r)) {
                 showError('请输入有效的数字金额')
                 return
               }
-              if (deposit && d > deposit) {
-                showError('押金退还不能超过 ¥' + deposit)
+              if (d < 0 || p < 0 || r < 0) {
+                showError('退款金额不能为负数')
+                return
+              }
+              if (d > refundableDeposit + 0.005) {
+                showError('押金退还不能超过实际可退余额 ¥' + refundableDeposit.toFixed(2))
                 return
               }
               onConfirm({ depositRefund: d, penalty: p, checkoutDate, rentRefund: r, rentRefundStart, rentRefundEnd })
